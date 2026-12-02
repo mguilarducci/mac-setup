@@ -223,6 +223,7 @@ clone "$REPO_DIR" "$REPO_SHOWN"
 group "Terminal, prompts & shell tools"
 cask ghostty "Ghostty" "Ghostty.app"
 item_config conf_ghostty
+# cwt (config/zsh/worktree.zsh) opens worktrees in Herdr, with Claude Code.
 cask herdr-app "Herdr" "Herdr.app"
 item_config conf_herdr
 cask font-jetbrains-mono-nerd-font "JetBrains Mono Nerd Font"
@@ -267,7 +268,7 @@ formula mosquitto "Mosquitto (mosquitto_sub, mosquitto_pub)"
 # AI
 # ---------------------------------------------------------------------------
 group "AI"
-cask claude-code "Claude Code"
+cask claude-code "Claude Code" # also used by cwt (config/zsh/worktree.zsh)
 cask codex "Codex"
 formula skillshare "Skillshare CLI"
 cask runkids/tap/skillshare-app "Skillshare" "skillshare.app"
