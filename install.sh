@@ -118,12 +118,41 @@ fi
 CONFIG_DIR="$REPO_DIR/config"
 
 # ---------------------------------------------------------------------------
+# App config: only the config files are symlinks into config/. Whatever the
+# apps write next to them (lock files, state) stays out of the repo. Each
+# function belongs to an item (item_config) and runs right after it.
+# ---------------------------------------------------------------------------
+conf_starship() {
+  link "$CONFIG_DIR/starship/starship.toml" "$HOME/.config/starship.toml"
+}
+conf_atuin() {
+  link "$CONFIG_DIR/atuin/config.toml" "$HOME/.atuin/config.toml"
+}
+conf_ghostty() {
+  link "$CONFIG_DIR/ghostty/config.ghostty" "$HOME/.config/ghostty/config.ghostty"
+}
+conf_nvim() {
+  local file
+  for file in init.lua lua .neoconf.json stylua.toml; do
+    link "$CONFIG_DIR/nvim/$file" "$HOME/.config/nvim/$file"
+  done
+  note "Run nvim once to install the plugins, then :LazyHealth to check the setup."
+}
+# Herdr's agents read AGENTS.local.md; this points them at the rules that keep
+# config/herdr-app/personal-mods.json (the installed community mods) in sync.
+conf_herdr() {
+  read_config "$HOME/.config/herdr-app/AGENTS.local.md" "$CONFIG_DIR" herdr-app/sync.md
+  note "To get the Herdr mods back, ask an agent in Herdr to restore them."
+}
+
+# ---------------------------------------------------------------------------
 # Tools, by category. Each line declares an item; install_items installs the
 # missing ones in this order:
 #   formula <formula> <name>
 #   cask <cask or user/tap/cask> <name> [App.app]
 #   crate <crate> <name>
-#   item_note <text>   (shown after the item above)
+#   item_note <text>      (shown after the item above)
+#   item_config <function> (its config, linked right after the item above)
 # ---------------------------------------------------------------------------
 
 # Only offered when gum was already installed (see Prerequisites above);
@@ -138,12 +167,16 @@ clone "$REPO_DIR" "$REPO_SHOWN"
 # ---------------------------------------------------------------------------
 group "Terminal, prompts & shell tools"
 cask ghostty "Ghostty" "Ghostty.app"
+item_config conf_ghostty
 cask herdr-app "Herdr" "Herdr.app"
+item_config conf_herdr
 cask font-jetbrains-mono-nerd-font "JetBrains Mono Nerd Font"
 item_note "Ghostty uses it through config/ghostty. In other terminals, select \"JetBrainsMono Nerd Font\" in the font settings."
 formula starship "Starship"
+item_config conf_starship
 formula zoxide "zoxide"
 formula atuin "Atuin"
+item_config conf_atuin
 formula ripgrep "ripgrep"
 formula fd "fd"
 
@@ -154,6 +187,7 @@ formula fd "fd"
 # ---------------------------------------------------------------------------
 group "Dev tools"
 formula neovim "Neovim"
+item_config conf_nvim
 formula tree-sitter-cli "tree-sitter CLI"
 formula gh "GitHub CLI"
 # mise manages per-project runtimes (Node, Python, ...): https://mise.jdx.dev
@@ -243,23 +277,5 @@ remove_line "$ZPROFILE" 'export PATH="$HOME/.local/bin:$PATH"'
 remove_line "$ZPROFILE" "eval \"\$($BREW_BIN shellenv zsh)\""
 remove_line "$ZSHRC" 'eval "$(starship init zsh)"'
 remove_block "$ZSHRC" "# >>> op service account >>>" "# <<< op service account <<<"
-
-# ---------------------------------------------------------------------------
-# App config: only the config files are symlinks into config/. Whatever the
-# apps write next to them (lock files, state) stays out of the repo.
-# ---------------------------------------------------------------------------
-header "App config"
-link "$CONFIG_DIR/starship/starship.toml" "$HOME/.config/starship.toml"
-link "$CONFIG_DIR/atuin/config.toml" "$HOME/.atuin/config.toml"
-link "$CONFIG_DIR/ghostty/config.ghostty" "$HOME/.config/ghostty/config.ghostty"
-for file in init.lua lua .neoconf.json stylua.toml; do
-  link "$CONFIG_DIR/nvim/$file" "$HOME/.config/nvim/$file"
-done
-note "Run nvim once to install the plugins, then :LazyHealth to check the setup."
-
-# Herdr's agents read AGENTS.local.md; this points them at the rules that keep
-# config/herdr-app/personal-mods.json (the installed community mods) in sync.
-read_config "$HOME/.config/herdr-app/AGENTS.local.md" "$CONFIG_DIR" herdr-app/sync.md
-note "To get the Herdr mods back, ask an agent in Herdr to restore them."
 
 finish

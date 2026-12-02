@@ -6,7 +6,7 @@
 # Palette: every color the script prints, defined once. Hex colors are
 # truecolor, numbers are 256-color. gum takes the same values.
 # ---------------------------------------------------------------------------
-# shellcheck disable=SC2034 # the update, config and done colors come with the next screens
+# shellcheck disable=SC2034 # the update color comes with --update
 ACCENT="#F780E2" # fuchsia: titles, cursor, spinner
 GREEN="#02BF87"  # install, success
 BLUE="#82AAFF"   # update
@@ -266,7 +266,7 @@ repo_details() {
 # Items: the tools install.sh declares, one array per field (bash 3.2 has no
 # associative arrays). Item i is I_KIND[i], I_ID[i], ...
 # ---------------------------------------------------------------------------
-I_GROUP=() I_KIND=() I_ID=() I_NAME=() I_APP=() I_NOTE=()
+I_GROUP=() I_KIND=() I_ID=() I_NAME=() I_APP=() I_NOTE=() I_CONF=()
 I_STATUS=() # set by check_items: missing or installed
 I_ACTION=() # set by plan_items: install, or none when already installed;
 #             skip when deselected in a menu
@@ -285,12 +285,19 @@ item() {
   I_NAME+=("$3")
   I_APP+=("${4:-}")
   I_NOTE+=("")
+  I_CONF+=("")
 }
 formula() { item formula "$@"; }
 cask() { item cask "$@"; }
 crate() { item crate "$@"; }
 # clone <dir> <name>: this repo, cloned from REPO_URL (set by install.sh).
 clone() { item clone "$@"; }
+
+# item_config <function>: the config of the last declared item, a function
+# that links it (see install.sh).
+item_config() {
+  I_CONF[${#I_CONF[@]} - 1]="$1"
+}
 
 # item_note <text>: a note shown after the last declared item.
 item_note() {
@@ -393,7 +400,41 @@ verb() {
   if [ "$1" = clone ]; then printf 'clone'; else printf 'install'; fi
 }
 
-# plan_row <i>: one item in the plan, colored by its action.
+# conf_runs <i>: true when item <i>'s config is linked in this run.
+conf_runs() {
+  [ -n "${I_CONF[$1]}" ] && [ "${I_ACTION[$1]}" = install ]
+}
+
+# tally <from> <to>: counts what items <from>..<to>-1 will do: T_INSTALL,
+# T_CONFIG (config links), T_SKIP (deselected), T_KEPT (already done), and
+# T_CHANGES (installs + configs).
+tally() {
+  local i
+  T_INSTALL=0 T_CONFIG=0 T_SKIP=0 T_KEPT=0
+  for ((i = $1; i < $2; i++)); do
+    case "${I_ACTION[i]}" in
+      install) T_INSTALL=$((T_INSTALL + 1)) ;;
+      skip) T_SKIP=$((T_SKIP + 1)) ;;
+      none) T_KEPT=$((T_KEPT + 1)) ;;
+    esac
+    if conf_runs "$i"; then T_CONFIG=$((T_CONFIG + 1)); fi
+  done
+  T_CHANGES=$((T_INSTALL + T_CONFIG))
+}
+
+# group_end <i>: the index after the last item of the category of item <i>.
+group_end() {
+  local j=$1
+  while [ "$j" -lt ${#I_ID[@]} ] && [ "${I_GROUP[j]}" = "${I_GROUP[$1]}" ]; do j=$((j + 1)); done
+  printf '%s' "$j"
+}
+
+# group_start <i>: true when item <i> is the first of its category.
+group_start() {
+  [ "$1" -eq 0 ] || [ "${I_GROUP[$1 - 1]}" != "${I_GROUP[$1]}" ]
+}
+
+# plan_row <i>: one item in the plan, colored by its action, then its config.
 plan_row() {
   local name kind
   name="$(printf "%-${PLAN_WIDTH}s" "${I_NAME[$1]}")"
@@ -403,22 +444,9 @@ plan_row() {
     skip) printf '     %s %s %s %s\n' "$(paint "$GRAY" −)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GRAY" "skipped by you")" ;;
     none) printf '%s\n' "$(paint "$DIM" "     · $name $kind installed")" ;;
   esac
-}
-
-# count_group <i>: counts the changes (G_CHANGES), the items already done
-# (G_KEPT) and the deselected ones (G_SKIPPED) in the category that starts at
-# item <i>.
-count_group() {
-  local j
-  G_CHANGES=0 G_KEPT=0 G_SKIPPED=0
-  for ((j = $1; j < ${#I_ID[@]}; j++)); do
-    if [ "${I_GROUP[j]}" != "${I_GROUP[$1]}" ]; then break; fi
-    case "${I_ACTION[j]}" in
-      none) G_KEPT=$((G_KEPT + 1)) ;;
-      skip) G_SKIPPED=$((G_SKIPPED + 1)) ;;
-      *) G_CHANGES=$((G_CHANGES + 1)) ;;
-    esac
-  done
+  if conf_runs "$1"; then
+    printf '     %s %s %s %s\n' "$(paint "$VIOLET" ◆)" "$name" "$(paint "$GRAY" "$(printf '%-14s' config)")" "$(paint "$VIOLET" "link config")"
+  fi
 }
 
 # menu <label>...: the multi-select of one category, everything preselected;
@@ -436,23 +464,22 @@ menu() {
 # do. Deselected items become skip. Without gum (no terminal) everything stays
 # selected; the plan's confirmation still says no.
 choose_items() {
-  local i j labels chosen
+  local i j end labels chosen
   if ! $USE_GUM; then return; fi
-  for ((i = 0; i < ${#I_ID[@]}; i++)); do
-    if [ "$i" -gt 0 ] && [ "${I_GROUP[i - 1]}" = "${I_GROUP[i]}" ]; then continue; fi
-    count_group "$i"
-    if [ "$G_CHANGES" -eq 0 ]; then
-      header "${I_GROUP[i]}" "$(join_counts "nothing to do" "$G_KEPT already done")"
-      continue
-    fi
-    header "${I_GROUP[i]}" "$(join_counts "$G_CHANGES to do" "$G_KEPT already done")"
+  for ((i = 0; i < ${#I_ID[@]}; i = end)); do
+    end="$(group_end "$i")"
+    tally "$i" "$end"
     labels=()
-    for ((j = i; j < ${#I_ID[@]} && ${#labels[@]} < G_CHANGES; j++)); do
+    for ((j = i; j < end; j++)); do
       if [ "${I_ACTION[j]}" != none ]; then labels+=("${I_NAME[j]}"); fi
     done
+    if [ ${#labels[@]} -eq 0 ]; then
+      header "${I_GROUP[i]}" "$(join_counts "nothing to do" "$T_KEPT already done")"
+      continue
+    fi
+    header "${I_GROUP[i]}" "$(join_counts "${#labels[@]} to do" "$T_KEPT already done")"
     chosen="$(menu "${labels[@]}")"
-    for ((j = i; j < ${#I_ID[@]}; j++)); do
-      if [ "${I_GROUP[j]}" != "${I_GROUP[i]}" ]; then break; fi
+    for ((j = i; j < end; j++)); do
       if [ "${I_ACTION[j]}" != none ] && ! grep -qxF "${I_NAME[j]}" <<< "$chosen"; then
         I_ACTION[j]=skip
       fi
@@ -463,37 +490,32 @@ choose_items() {
 # show_plan: the report of every item, grouped by category, with counts.
 # Sets PLAN_CHANGES to the number of changes.
 show_plan() {
-  local i all_changes=0 all_done=0 all_skipped=0 installs=0 totals=""
+  local i totals=""
   PLAN_WIDTH=18 # at least the approved column, wider for long names
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
     if [ ${#I_NAME[i]} -gt "$PLAN_WIDTH" ]; then PLAN_WIDTH=${#I_NAME[i]}; fi
-    case "${I_ACTION[i]}" in
-      none) all_done=$((all_done + 1)) ;;
-      skip) all_skipped=$((all_skipped + 1)) ;;
-      *) all_changes=$((all_changes + 1)) ;;
-    esac
-    if [ "${I_ACTION[i]}" = install ]; then installs=$((installs + 1)); fi
   done
-  header "Plan" "$(join_counts "$(count "$all_changes" change)" "$all_skipped skipped" "$all_done already done")"
+  tally 0 ${#I_ID[@]}
+  header "Plan" "$(join_counts "$(count "$T_CHANGES" change)" "$T_SKIP skipped" "$T_KEPT already done")"
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
-    if [ "$i" -gt 0 ] && [ "${I_GROUP[i - 1]}" = "${I_GROUP[i]}" ]; then
-      plan_row "$i"
-      continue
+    if group_start "$i"; then
+      tally "$i" "$(group_end "$i")"
+      if [ "$i" -gt 0 ]; then echo; fi
+      category "${I_GROUP[i]}" "$(join_counts "$(count "$T_CHANGES" change)" "$T_SKIP skipped" "$T_KEPT done")"
     fi
-    count_group "$i"
-    if [ "$i" -gt 0 ]; then echo; fi
-    category "${I_GROUP[i]}" "$(join_counts "$(count "$G_CHANGES" change)" "$G_SKIPPED skipped" "$G_KEPT done")"
     plan_row "$i"
   done
-  PLAN_CHANGES=$all_changes
+  tally 0 ${#I_ID[@]}
+  PLAN_CHANGES=$T_CHANGES
   echo
-  if [ "$all_changes" -gt 0 ]; then
-    if [ "$installs" -gt 0 ]; then totals+="$(paint "$GREEN" "+ $installs install")   "; fi
-    if [ "$all_skipped" -gt 0 ]; then totals+="$(paint "$GRAY" "− $all_skipped skipped")   "; fi
-    printf '   %s\n\n' "${totals%   }"
-  else
+  if [ "$T_CHANGES" -eq 0 ]; then
     printf '   %s\n\n' "$(paint "$GRAY" "Nothing to change.")"
+    return
   fi
+  if [ "$T_INSTALL" -gt 0 ]; then totals+="$(paint "$GREEN" "+ $T_INSTALL install")   "; fi
+  if [ "$T_CONFIG" -gt 0 ]; then totals+="$(paint "$VIOLET" "◆ $T_CONFIG config")   "; fi
+  if [ "$T_SKIP" -gt 0 ]; then totals+="$(paint "$GRAY" "− $T_SKIP skipped")   "; fi
+  printf '   %s\n\n' "${totals%   }"
 }
 
 # run_step <color> <name> <installer> <action>: announces what runs next. The
@@ -503,7 +525,7 @@ run_step() {
 }
 
 # What the run did, for the summary at the end.
-INSTALLED=0 SKIPPED=0
+INSTALLED=0 LINKED=0 SKIPPED=0
 
 # run_item <i>: installs one item. The installer prints straight to the
 # terminal, so its password and confirmation prompts work. A crate is skipped
@@ -536,15 +558,23 @@ run_item() {
   fi
 }
 
+# run_config <i>: links item <i>'s config.
+run_config() {
+  echo
+  run_step "$VIOLET" "${I_NAME[$1]}" config link
+  "${I_CONF[$1]}"
+  LINKED=$((LINKED + 1))
+}
+
 # install_items: runs the plan, category by category. Categories with nothing
 # to do are left out.
 install_items() {
   local i first
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
-    if [ "$i" -eq 0 ] || [ "${I_GROUP[i - 1]}" != "${I_GROUP[i]}" ]; then
-      count_group "$i"
-      if [ "$G_CHANGES" -gt 0 ]; then
-        header "${I_GROUP[i]}" "$G_CHANGES of $(count "$PLAN_CHANGES" change)"
+    if group_start "$i"; then
+      tally "$i" "$(group_end "$i")"
+      if [ "$T_CHANGES" -gt 0 ]; then
+        header "${I_GROUP[i]}" "$T_CHANGES of $(count "$PLAN_CHANGES" change)"
       fi
       first=true
     fi
@@ -552,6 +582,9 @@ install_items() {
       if ! $first; then echo; fi
       run_item "$i"
       first=false
+    fi
+    if conf_runs "$i"; then
+      run_config "$i"
     fi
   done
 }
@@ -586,6 +619,6 @@ finish() {
       printf '   %s\n' "$(paint "$YELLOW" "! ${WARNINGS[i]}")"
     done
   fi
-  header "All set" "$(join_counts "$INSTALLED installed" "$SKIPPED skipped")"
+  header "All set" "$(join_counts "$INSTALLED installed" "$LINKED linked" "$SKIPPED skipped")"
   printf '   %s\n\n' "$(paint "$GRAY" "Open a new terminal to load the changes.")"
 }

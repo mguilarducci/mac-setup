@@ -10,7 +10,7 @@
 
 ### Config files
 
-Config lives in [`config/`](config/) and is linked into place by `install.sh`:
+Config lives in [`config/`](config/) and is linked into place by `install.sh`. An app's config is linked right after the app is installed:
 
 | File | Linked to |
 |---|---|
