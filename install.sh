@@ -36,7 +36,7 @@ export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 # ---------------------------------------------------------------------------
 # Requirements: Homebrew, git, gum, and this repo (for the files in config/).
 # ---------------------------------------------------------------------------
-section "Requirements"
+header "Requirements"
 if ! command -v brew > /dev/null && [ ! -x "$BREW_BIN" ]; then
   step "Installing Homebrew..."
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
@@ -47,7 +47,7 @@ fi
 eval "$("$BREW_BIN" shellenv bash)"
 install_formula git "Git"
 
-# gum styles the rest of this script's messages: https://github.com/charmbracelet/gum
+# gum draws the menus and questions: https://github.com/charmbracelet/gum
 install_formula gum "gum"
 enable_gum
 
@@ -89,7 +89,7 @@ repo_details "$REPO_DIR"
 # ---------------------------------------------------------------------------
 # Terminal, prompts & shell tools. Ghostty and Starship use the Nerd Font.
 # ---------------------------------------------------------------------------
-section "Terminal, prompts & shell tools"
+header "Terminal, prompts & shell tools"
 install_cask ghostty "Ghostty" "Ghostty.app"
 install_cask herdr-app "Herdr" "Herdr.app"
 install_cask font-jetbrains-mono-nerd-font "JetBrains Mono Nerd Font"
@@ -105,7 +105,7 @@ install_formula fd "fd"
 # fd from above (fd is needed to search in the file explorer) and the Nerd
 # Font. The LazyVim config lives in config/nvim.
 # ---------------------------------------------------------------------------
-section "Dev tools"
+header "Dev tools"
 install_formula neovim "Neovim"
 install_formula tree-sitter-cli "tree-sitter CLI"
 install_formula gh "GitHub CLI"
@@ -123,7 +123,7 @@ install_formula mosquitto "Mosquitto (mosquitto_sub, mosquitto_pub)"
 # ---------------------------------------------------------------------------
 # AI
 # ---------------------------------------------------------------------------
-section "AI"
+header "AI"
 install_cask claude-code "Claude Code"
 install_cask codex "Codex"
 install_formula skillshare "Skillshare CLI"
@@ -135,7 +135,7 @@ install_crate firecrawl-local "Firecrawl Local"
 # ---------------------------------------------------------------------------
 # Productivity
 # ---------------------------------------------------------------------------
-section "Productivity"
+header "Productivity"
 install_cask obsidian "Obsidian" "Obsidian.app"
 install_cask superwhisper "Superwhisper" "superwhisper.app"
 install_cask zen "Zen Browser" "Zen.app"
@@ -143,14 +143,14 @@ install_cask zen "Zen Browser" "Zen.app"
 # ---------------------------------------------------------------------------
 # Social networking
 # ---------------------------------------------------------------------------
-section "Social networking"
+header "Social networking"
 install_cask slack "Slack" "Slack.app"
 install_cask discord "Discord" "Discord.app"
 
 # ---------------------------------------------------------------------------
 # Secrets managers (op-sa() for the 1Password CLI lives in config/zsh/op-sa.zsh)
 # ---------------------------------------------------------------------------
-section "Secrets managers"
+header "Secrets managers"
 install_cask 1password-cli "1Password CLI"
 install_formula openbao "OpenBao"
 
@@ -158,7 +158,7 @@ install_formula openbao "OpenBao"
 # Shell config: ~/.zprofile and ~/.zshrc only load the files in config/zsh,
 # so other installers can still add their own lines to them.
 # ---------------------------------------------------------------------------
-section "Shell config"
+header "Shell config"
 source_config "$ZPROFILE" "$CONFIG_DIR" zsh/zprofile.zsh
 source_config "$ZSHRC" "$CONFIG_DIR" zsh/zshrc.zsh
 
@@ -172,7 +172,7 @@ remove_block "$ZSHRC" "# >>> op service account >>>" "# <<< op service account <
 # App config: only the config files are symlinks into config/. Whatever the
 # apps write next to them (lock files, state) stays out of the repo.
 # ---------------------------------------------------------------------------
-section "App config"
+header "App config"
 link "$CONFIG_DIR/starship/starship.toml" "$HOME/.config/starship.toml"
 link "$CONFIG_DIR/atuin/config.toml" "$HOME/.atuin/config.toml"
 link "$CONFIG_DIR/ghostty/config.ghostty" "$HOME/.config/ghostty/config.ghostty"

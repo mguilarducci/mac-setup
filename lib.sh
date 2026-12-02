@@ -3,74 +3,85 @@
 # Logging and install helpers used by install.sh. Meant to be sourced.
 
 # ---------------------------------------------------------------------------
-# Logging
+# Palette: every color the script prints, defined once. Hex colors are
+# truecolor, numbers are 256-color. gum takes the same values.
 # ---------------------------------------------------------------------------
+# shellcheck disable=SC2034 # the update, config and done colors come with the next screens
+ACCENT="#F780E2" # fuchsia: titles, cursor, spinner
+GREEN="#02BF87"  # install, success
+BLUE="#82AAFF"   # update
+VIOLET="#BB9AF7" # config
+GRAY=245         # subtitles, hints, details
+DIM=240          # things already done
+YELLOW=3         # warnings (the terminal's own yellow)
+
+# gum drops colors when its output is captured in $(...) or redirected.
+export CLICOLOR_FORCE=1
+
+COLOR=false
+BOLD=""
 if [ -t 1 ]; then
-  BOLD=$'\033[1m' DIM=$'\033[2m' BLUE=$'\033[34m' GREEN=$'\033[32m' YELLOW=$'\033[33m' RESET=$'\033[0m'
-else
-  BOLD="" DIM="" BLUE="" GREEN="" YELLOW="" RESET=""
+  COLOR=true
+  BOLD=$'\033[1m'
 fi
 
-USE_GUM=false
-ACCENT=212 # pink
+# paint <color> <text>: prints <text> in a palette color (no newline).
+# Plain text when the output isn't a terminal.
+paint() {
+  local hex
+  if ! $COLOR; then
+    printf '%s' "$2"
+  elif [ "${1:0:1}" = "#" ]; then
+    hex="${1:1}"
+    printf '\033[38;2;%d;%d;%dm%s\033[0m' "0x${hex:0:2}" "0x${hex:2:2}" "0x${hex:4:2}" "$2"
+  else
+    printf '\033[38;5;%sm%s\033[0m' "$1" "$2"
+  fi
+}
 
-# Switches logging to gum when it is available and we are on a terminal.
-# Commands still print straight to the terminal: gum only styles our messages.
+# ---------------------------------------------------------------------------
+# Logging. The same lines with or without gum: only menus and spinners need it.
+# ---------------------------------------------------------------------------
+USE_GUM=false
+
+# Switches menus and questions to gum when it is available and we are on a
+# terminal. Commands still print straight to the terminal.
 enable_gum() {
   if [ -t 1 ] && command -v gum > /dev/null; then
     USE_GUM=true
   fi
 }
 
-section() {
-  if $USE_GUM; then
-    echo
-    gum style --bold --foreground "$ACCENT" "==> $1"
-  else
-    printf '\n%s==> %s%s\n' "$BOLD$BLUE" "$1" "$RESET"
-  fi
+# header <title> [subtitle]: bold fuchsia title, gray subtitle on the same line.
+header() {
+  printf '\n %s%s  %s\n\n' "$BOLD" "$(paint "$ACCENT" "$1")" "$(paint "$GRAY" "${2:-}")"
+}
+
+# category <title> [subtitle]: a header without bold, for groups inside a header.
+category() {
+  printf '\n   %s  %s\n' "$(paint "$ACCENT" "$1")" "$(paint "$GRAY" "${2:-}")"
 }
 
 step() {
-  if $USE_GUM; then
-    gum style --faint "  → $1"
-  else
-    printf '  %s→ %s%s\n' "$DIM" "$1" "$RESET"
-  fi
+  printf '   %s %s\n' "$(paint "$ACCENT" '→')" "$1"
 }
 
+# ok <message> [detail]: a result, with an optional gray detail.
 ok() {
-  if $USE_GUM; then
-    echo "  $(gum style --foreground 2 '✓') $1"
-  else
-    printf '  %s✓%s %s\n' "$GREEN" "$RESET" "$1"
-  fi
+  printf '   %s %s  %s\n' "$(paint "$GREEN" '✓')" "$1" "$(paint "$GRAY" "${2:-}")"
 }
 
 skip() {
-  if $USE_GUM; then
-    gum style --faint "  • $1"
-  else
-    printf '  %s•%s %s%s%s\n' "$DIM" "$RESET" "$DIM" "$1" "$RESET"
-  fi
+  printf '   %s\n' "$(paint "$GRAY" "· $1")"
 }
 
 note() {
-  if $USE_GUM; then
-    gum style --foreground 3 "  ! $1"
-  else
-    printf '  %s!%s %s%s%s\n' "$YELLOW" "$RESET" "$YELLOW" "$1" "$RESET"
-  fi
+  printf '   %s\n' "$(paint "$YELLOW" "! $1")"
 }
 
-# detail <key> <value>: an indented key/value line under the previous message
-# (all faint, like the other log lines).
+# detail <key> <value>: an indented gray key/value line under the previous message.
 detail() {
-  if $USE_GUM; then
-    gum style --faint "      $1: $2"
-  else
-    printf '      %s%s: %s%s\n' "$DIM" "$1" "$2" "$RESET"
-  fi
+  printf '     %s\n' "$(paint "$GRAY" "$1: $2")"
 }
 
 # confirm <question>: asks yes/no on the terminal (also when piped from curl).
@@ -80,10 +91,10 @@ confirm() {
     return 1
   fi
   if $USE_GUM; then
-    gum confirm --default=false "  $1" < /dev/tty
+    gum confirm --default=false "   $1" < /dev/tty
   else
     local answer
-    read -r -p "  ? $1 [y/N] " answer < /dev/tty
+    read -r -p "   ? $1 [y/N] " answer < /dev/tty
     [[ "$answer" =~ ^[Yy] ]]
   fi
 }
@@ -295,10 +306,6 @@ cask_details() {
 }
 
 finish() {
-  if $USE_GUM; then
-    echo
-    gum style --bold --foreground 2 "Done. Open a new terminal to load the changes."
-    return
-  fi
-  printf '\n%sDone.%s Open a new terminal to load the changes.\n' "$BOLD$GREEN" "$RESET"
+  header "All set"
+  printf '   %s\n\n' "$(paint "$GRAY" "Open a new terminal to load the changes.")"
 }
