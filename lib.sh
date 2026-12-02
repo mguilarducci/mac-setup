@@ -224,6 +224,23 @@ has_read_config() {
   grep -qxF "Also read $2/$3." "$1" 2> /dev/null
 }
 
+# has_source_config <rc file> <config dir> <path under config dir>: true when
+# source_config has nothing to do.
+has_source_config() {
+  local want="source \"$2/$3\""
+  grep -qxF "$want" "$1" 2> /dev/null &&
+    ! grep -F "/config/$3\"" "$1" | grep -E '^source "' | grep -qvxF "$want"
+}
+
+# line_absent <file> <line> / block_absent <file> <start> <end>: true when
+# remove_line / remove_block have nothing to do.
+line_absent() {
+  ! grep -qxF "$2" "$1" 2> /dev/null
+}
+block_absent() {
+  line_absent "$1" "$2"
+}
+
 # linked <source> <target>: true when <target> already links to <source>.
 linked() {
   [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]
@@ -302,6 +319,12 @@ item() {
 formula() { item formula "$@"; }
 cask() { item cask "$@"; }
 crate() { item crate "$@"; }
+# file <function> <name> <what it does>: a shell config change. Its status is
+# the function's check (see install.sh), like an item's config.
+file() {
+  item file "$3" "$2"
+  item_config "$1"
+}
 # clone <dir> <name>: this repo, cloned from REPO_URL (set by install.sh).
 clone() { item clone "$@"; }
 
@@ -319,7 +342,7 @@ item_note() {
 # check_items: sets I_STATUS for every item from one look at brew and cargo,
 # under the spinner (read-only, nothing here can prompt).
 check_items() {
-  local dir i id missing=0 links
+  local dir i id missing=0 links packages=0
   dir="$(mktemp -d)"
   spin "Looking at installed packages…" bash -c '
     brew list --formula -1 > "$1/formulas"
@@ -340,11 +363,13 @@ check_items() {
         ;;
       crate) grep -q "^$id v" "$dir/crates" && I_STATUS[i]=installed ;;
       clone) [ -d "$id/config" ] && I_STATUS[i]=installed ;;
+      file) I_STATUS[i]=installed ;;
     esac
+    if [ "${I_KIND[i]}" != file ]; then packages=$((packages + 1)); fi
     if [ "${I_STATUS[i]}" = missing ]; then missing=$((missing + 1)); fi
   done
   rm -rf "$dir"
-  ok "${#I_ID[@]} packages checked" "$missing missing"
+  ok "$packages packages checked" "$missing missing"
 
   missing=0 links=0
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
@@ -422,6 +447,7 @@ installer() {
     cask) printf 'brew cask' ;;
     crate) printf 'cargo' ;;
     clone) printf 'git' ;;
+    file) printf 'file' ;;
   esac
 }
 
@@ -438,7 +464,7 @@ conf_runs() {
 # item_label <i>: the item in a menu: "Name", or "Name (config)" when only its
 # config is missing.
 item_label() {
-  if [ "${I_ACTION[$1]}" = config ]; then
+  if [ "${I_ACTION[$1]}" = config ] && [ "${I_KIND[$1]}" != file ]; then
     printf '%s (config)' "${I_NAME[$1]}"
   else
     printf '%s' "${I_NAME[$1]}"
@@ -482,10 +508,17 @@ plan_row() {
   case "${I_ACTION[$1]}" in
     install) printf '     %s %s %s %s\n' "$(paint "$GREEN" +)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GREEN" "$(verb "${I_KIND[$1]}")")" ;;
     skip) printf '     %s %s %s %s\n' "$(paint "$GRAY" −)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GRAY" "skipped by you")" ;;
-    none) printf '%s\n' "$(paint "$DIM" "     · $name $kind installed")" ;;
+    none)
+      if [ "${I_KIND[$1]}" = file ]; then
+        printf '%s\n' "$(paint "$DIM" "     · $name $kind up to date")"
+      else
+        printf '%s\n' "$(paint "$DIM" "     · $name $kind installed")"
+      fi
+      ;;
   esac
   if conf_runs "$1"; then
-    printf '     %s %s %s %s\n' "$(paint "$VIOLET" ◆)" "$name" "$(paint "$GRAY" "$(printf '%-14s' config)")" "$(paint "$VIOLET" "link config")"
+    printf '     %s %s %s %s\n' "$(paint "$VIOLET" ◆)" "$name" "$(paint "$GRAY" "$(printf '%-14s' "$(conf_kind "$1")")")" \
+      "$(paint "$VIOLET" "$(conf_what "$1")")"
   fi
 }
 
@@ -565,7 +598,7 @@ run_step() {
 }
 
 # What the run did, for the summary at the end.
-INSTALLED=0 LINKED=0 SKIPPED=0
+INSTALLED=0 LINKED=0 CONFIGURED=0 SKIPPED=0
 
 # run_item <i>: installs one item. The installer prints straight to the
 # terminal, so its password and confirmation prompts work. A crate is skipped
@@ -598,11 +631,24 @@ run_item() {
   fi
 }
 
+# conf_kind <i> / conf_what <i>: how item <i>'s config is shown: "config" /
+# "link config", or for a shell config file "file" / what it does.
+conf_kind() {
+  if [ "${I_KIND[$1]}" = file ]; then printf 'file'; else printf 'config'; fi
+}
+conf_what() {
+  if [ "${I_KIND[$1]}" = file ]; then printf '%s' "${I_ID[$1]}"; else printf 'link config'; fi
+}
+
 # run_config <i>: links item <i>'s config.
 run_config() {
-  run_step "$VIOLET" "${I_NAME[$1]}" config link
+  run_step "$VIOLET" "${I_NAME[$1]}" "$(conf_kind "$1")" "$(conf_what "$1")"
   "${I_CONF[$1]}" link
-  LINKED=$((LINKED + 1))
+  if [ "${I_KIND[$1]}" = file ]; then
+    CONFIGURED=$((CONFIGURED + 1))
+  else
+    LINKED=$((LINKED + 1))
+  fi
 }
 
 # install_items: runs the plan, category by category. Categories with nothing
@@ -661,6 +707,6 @@ finish() {
       printf '   %s\n' "$(paint "$YELLOW" "! ${WARNINGS[i]}")"
     done
   fi
-  header "All set" "$(join_counts "$INSTALLED installed" "$LINKED linked" "$SKIPPED skipped")"
+  header "All set" "$(join_counts "$INSTALLED installed" "$LINKED linked" "$CONFIGURED configured" "$SKIPPED skipped")"
   printf '   %s\n\n' "$(paint "$GRAY" "Open a new terminal to load the changes.")"
 }

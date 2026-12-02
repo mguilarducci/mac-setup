@@ -154,6 +154,35 @@ conf_herdr() {
 }
 
 # ---------------------------------------------------------------------------
+# Shell config: ~/.zprofile and ~/.zshrc only load the files in config/zsh,
+# so other installers can still add their own lines to them. Like the app
+# config functions, these are called with "linked" (check) or "link" (apply).
+# ---------------------------------------------------------------------------
+rc_zprofile() {
+  if [ "$1" = linked ]; then
+    has_source_config "$ZPROFILE" "$CONFIG_DIR" zsh/zprofile.zsh
+  else
+    source_config "$ZPROFILE" "$CONFIG_DIR" zsh/zprofile.zsh
+  fi
+}
+rc_zshrc() {
+  if [ "$1" = linked ]; then
+    has_source_config "$ZSHRC" "$CONFIG_DIR" zsh/zshrc.zsh
+  else
+    source_config "$ZSHRC" "$CONFIG_DIR" zsh/zshrc.zsh
+  fi
+}
+# Older versions of this script wrote these straight into the files.
+rc_old_lines() {
+  local line=remove_line block=remove_block
+  if [ "$1" = linked ]; then line=line_absent block=block_absent; fi
+  "$line" "$ZPROFILE" 'export PATH="$HOME/.local/bin:$PATH"' &&
+    "$line" "$ZPROFILE" "eval \"\$($BREW_BIN shellenv zsh)\"" &&
+    "$line" "$ZSHRC" 'eval "$(starship init zsh)"' &&
+    "$block" "$ZSHRC" "# >>> op service account >>>" "# <<< op service account <<<"
+}
+
+# ---------------------------------------------------------------------------
 # Tools, by category. Each line declares an item; install_items installs the
 # missing ones in this order:
 #   formula <formula> <name>
@@ -161,6 +190,7 @@ conf_herdr() {
 #   crate <crate> <name>
 #   item_note <text>      (shown after the item above)
 #   item_config <function> (its config, linked right after the item above)
+#   file <function> <name> <what it does>   (a shell config change)
 # ---------------------------------------------------------------------------
 
 # Only offered when gum was already installed (see Prerequisites above);
@@ -244,10 +274,21 @@ cask 1password-cli "1Password CLI"
 formula openbao "OpenBao"
 
 # ---------------------------------------------------------------------------
+# Shell config, offered after every category in its own menu. Only the
+# entries that would change something are listed.
+# ---------------------------------------------------------------------------
+group "Shell config"
+# shellcheck disable=SC2088 # the name is only shown, never expanded
+file rc_zprofile "~/.zprofile" "add source line"
+# shellcheck disable=SC2088
+file rc_zshrc "~/.zshrc" "add source line"
+file rc_old_lines "Old shell lines" "remove what older versions wrote"
+
+# ---------------------------------------------------------------------------
 # Check what is already installed, then install the rest. Nothing installed is
 # ever upgraded here.
 # ---------------------------------------------------------------------------
-header "Checking" "installed packages"
+header "Checking" "packages and config links"
 # The config files come from this repo: a local clone is used as it is, an
 # existing ~/.mac-setup is fast-forwarded (a missing one is cloned with the
 # Prerequisites items).
@@ -271,19 +312,5 @@ if [ "$PLAN_CHANGES" -gt 0 ] && ! confirm "Apply this plan?"; then
   exit 0
 fi
 install_items
-
-# ---------------------------------------------------------------------------
-# Shell config: ~/.zprofile and ~/.zshrc only load the files in config/zsh,
-# so other installers can still add their own lines to them.
-# ---------------------------------------------------------------------------
-header "Shell config"
-source_config "$ZPROFILE" "$CONFIG_DIR" zsh/zprofile.zsh
-source_config "$ZSHRC" "$CONFIG_DIR" zsh/zshrc.zsh
-
-# Older versions of this script wrote these straight into the files.
-remove_line "$ZPROFILE" 'export PATH="$HOME/.local/bin:$PATH"'
-remove_line "$ZPROFILE" "eval \"\$($BREW_BIN shellenv zsh)\""
-remove_line "$ZSHRC" 'eval "$(starship init zsh)"'
-remove_block "$ZSHRC" "# >>> op service account >>>" "# <<< op service account <<<"
 
 finish
