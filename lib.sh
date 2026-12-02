@@ -259,6 +259,7 @@ repo_details() {
 # associative arrays). Item i is I_KIND[i], I_ID[i], ...
 # ---------------------------------------------------------------------------
 I_GROUP=() I_KIND=() I_ID=() I_NAME=() I_APP=() I_NOTE=()
+I_STATUS=() # set by check_items: missing or installed
 GROUP=""
 
 # group <name>: the category for the items declared after it.
@@ -284,13 +285,48 @@ item_note() {
   I_NOTE[${#I_NOTE[@]} - 1]="$1"
 }
 
-# install_items: installs every declared item, category by category.
+# check_items: sets I_STATUS for every item from one look at brew and cargo,
+# under the spinner (read-only, nothing here can prompt).
+check_items() {
+  local dir i id missing=0
+  dir="$(mktemp -d)"
+  spin "Looking at installed packages…" bash -c '
+    brew list --formula -1 > "$1/formulas"
+    brew list --cask -1 > "$1/casks"
+    if command -v cargo > /dev/null; then cargo install --list > "$1/crates"; else : > "$1/crates"; fi
+  ' _ "$dir"
+  for ((i = 0; i < ${#I_ID[@]}; i++)); do
+    id="${I_ID[i]}"
+    I_STATUS[i]=missing
+    case "${I_KIND[i]}" in
+      formula) grep -qxF "$id" "$dir/formulas" && I_STATUS[i]=installed ;;
+      # A third-party cask (user/tap/cask) is listed by its last part. An app
+      # installed outside Homebrew also counts, or brew would fail on it.
+      cask)
+        if grep -qxF "${id##*/}" "$dir/casks" || { [ -n "${I_APP[i]}" ] && [ -d "/Applications/${I_APP[i]}" ]; }; then
+          I_STATUS[i]=installed
+        fi
+        ;;
+      crate) grep -q "^$id v" "$dir/crates" && I_STATUS[i]=installed ;;
+    esac
+    if [ "${I_STATUS[i]}" = missing ]; then missing=$((missing + 1)); fi
+  done
+  rm -rf "$dir"
+  ok "${#I_ID[@]} packages checked" "$missing missing"
+}
+
+# install_items: installs the missing items, category by category. Installed
+# crates still go to install_crate, which offers to update them.
 install_items() {
   local i last=""
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
     if [ "${I_GROUP[i]}" != "$last" ]; then
       last="${I_GROUP[i]}"
       header "$last"
+    fi
+    if [ "${I_STATUS[i]}" = installed ] && [ "${I_KIND[i]}" != crate ]; then
+      skip "${I_NAME[i]} is already installed"
+      continue
     fi
     case "${I_KIND[i]}" in
       formula) install_formula "${I_ID[i]}" "${I_NAME[i]}" ;;

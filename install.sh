@@ -55,19 +55,6 @@ install_formula git "Git"
 install_formula gum "gum"
 enable_gum
 
-# Update Homebrew and its package lists, then upgrade anything outdated.
-step "Updating Homebrew..."
-brew update
-ok "Homebrew is up to date"
-if [ -n "$(brew outdated --quiet)" ]; then
-  step "Upgrading outdated packages..."
-  brew outdated
-  brew upgrade
-  ok "Packages upgraded"
-else
-  skip "No outdated packages"
-fi
-
 # This repo. Uses the git installed above.
 if [ -n "$SCRIPT_DIR" ] && [ -d "$SCRIPT_DIR/config" ]; then
   REPO_DIR="$SCRIPT_DIR"
@@ -167,6 +154,12 @@ group "Secrets managers"
 cask 1password-cli "1Password CLI"
 formula openbao "OpenBao"
 
+# ---------------------------------------------------------------------------
+# Check what is already installed, then install the rest. Nothing installed is
+# ever upgraded here.
+# ---------------------------------------------------------------------------
+header "Checking" "installed packages"
+check_items
 install_items
 
 # ---------------------------------------------------------------------------
