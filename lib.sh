@@ -268,7 +268,8 @@ repo_details() {
 # ---------------------------------------------------------------------------
 I_GROUP=() I_KIND=() I_ID=() I_NAME=() I_APP=() I_NOTE=()
 I_STATUS=() # set by check_items: missing or installed
-I_ACTION=() # set by plan_items: install, or none when already installed
+I_ACTION=() # set by plan_items: install, or none when already installed;
+#             skip when deselected in a menu
 GROUP=""
 
 # group <name>: the category for the items declared after it.
@@ -367,14 +368,58 @@ plan_row() {
   esac
 }
 
-# count_group <i>: counts the changes (G_CHANGES) and the items left as they
-# are (G_KEPT) in the category that starts at item <i>.
+# count_group <i>: counts the changes (G_CHANGES), the items already done
+# (G_KEPT) and the deselected ones (G_SKIPPED) in the category that starts at
+# item <i>.
 count_group() {
   local j
-  G_CHANGES=0 G_KEPT=0
+  G_CHANGES=0 G_KEPT=0 G_SKIPPED=0
   for ((j = $1; j < ${#I_ID[@]}; j++)); do
     if [ "${I_GROUP[j]}" != "${I_GROUP[$1]}" ]; then break; fi
-    if [ "${I_ACTION[j]}" = none ]; then G_KEPT=$((G_KEPT + 1)); else G_CHANGES=$((G_CHANGES + 1)); fi
+    case "${I_ACTION[j]}" in
+      none) G_KEPT=$((G_KEPT + 1)) ;;
+      skip) G_SKIPPED=$((G_SKIPPED + 1)) ;;
+      *) G_CHANGES=$((G_CHANGES + 1)) ;;
+    esac
+  done
+}
+
+# menu <label>...: the multi-select of one category, everything preselected;
+# prints the selected labels. gum's own footer shows the keys (x toggles).
+menu() {
+  gum choose --no-limit --selected='*' --height $(($# + 1)) --header "" \
+    --padding "0 3" \
+    --cursor "❯ " --cursor.foreground "$ACCENT" \
+    --selected-prefix "◉ " --unselected-prefix "○ " --cursor-prefix "○ " \
+    --selected.foreground "$GRAY" --item.foreground "$GRAY" \
+    "$@" < /dev/tty
+}
+
+# choose_items: one menu per category with the items that have something to
+# do. Deselected items become skip. Without gum (no terminal) everything stays
+# selected; the plan's confirmation still says no.
+choose_items() {
+  local i j labels chosen
+  if ! $USE_GUM; then return; fi
+  for ((i = 0; i < ${#I_ID[@]}; i++)); do
+    if [ "$i" -gt 0 ] && [ "${I_GROUP[i - 1]}" = "${I_GROUP[i]}" ]; then continue; fi
+    count_group "$i"
+    if [ "$G_CHANGES" -eq 0 ]; then
+      header "${I_GROUP[i]}" "$(join_counts "nothing to do" "$G_KEPT already done")"
+      continue
+    fi
+    header "${I_GROUP[i]}" "$(join_counts "$G_CHANGES to do" "$G_KEPT already done")"
+    labels=()
+    for ((j = i; j < ${#I_ID[@]} && ${#labels[@]} < G_CHANGES; j++)); do
+      if [ "${I_ACTION[j]}" != none ]; then labels+=("${I_NAME[j]}"); fi
+    done
+    chosen="$(menu "${labels[@]}")"
+    for ((j = i; j < ${#I_ID[@]}; j++)); do
+      if [ "${I_GROUP[j]}" != "${I_GROUP[i]}" ]; then break; fi
+      if [ "${I_ACTION[j]}" != none ] && ! grep -qxF "${I_NAME[j]}" <<< "$chosen"; then
+        I_ACTION[j]=skip
+      fi
+    done
   done
 }
 
@@ -385,7 +430,11 @@ show_plan() {
   PLAN_WIDTH=18 # at least the approved column, wider for long names
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
     if [ ${#I_NAME[i]} -gt "$PLAN_WIDTH" ]; then PLAN_WIDTH=${#I_NAME[i]}; fi
-    if [ "${I_ACTION[i]}" = none ]; then all_done=$((all_done + 1)); else all_changes=$((all_changes + 1)); fi
+    case "${I_ACTION[i]}" in
+      none) all_done=$((all_done + 1)) ;;
+      skip) ;;
+      *) all_changes=$((all_changes + 1)) ;;
+    esac
   done
   header "Plan" "$(join_counts "$(count "$all_changes" change)" "$all_done already done")"
   for ((i = 0; i < ${#I_ID[@]}; i++)); do

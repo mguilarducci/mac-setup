@@ -161,6 +161,7 @@ formula openbao "OpenBao"
 header "Checking" "installed packages"
 check_items
 plan_items
+choose_items
 show_plan
 if [ "$PLAN_CHANGES" -gt 0 ] && ! confirm "Apply this plan?"; then
   printf '   %s\n\n' "$(paint "$GRAY" "Nothing was changed.")"
