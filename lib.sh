@@ -289,6 +289,8 @@ item() {
 formula() { item formula "$@"; }
 cask() { item cask "$@"; }
 crate() { item crate "$@"; }
+# clone <dir> <name>: this repo, cloned from REPO_URL (set by install.sh).
+clone() { item clone "$@"; }
 
 # item_note <text>: a note shown after the last declared item.
 item_note() {
@@ -318,6 +320,7 @@ check_items() {
         fi
         ;;
       crate) grep -q "^$id v" "$dir/crates" && I_STATUS[i]=installed ;;
+      clone) [ -d "$id/config" ] && I_STATUS[i]=installed ;;
     esac
     if [ "${I_STATUS[i]}" = missing ]; then missing=$((missing + 1)); fi
   done
@@ -381,7 +384,13 @@ installer() {
     formula) printf 'brew formula' ;;
     cask) printf 'brew cask' ;;
     crate) printf 'cargo' ;;
+    clone) printf 'git' ;;
   esac
+}
+
+# verb <kind>: the word for installing an item of that kind.
+verb() {
+  if [ "$1" = clone ]; then printf 'clone'; else printf 'install'; fi
 }
 
 # plan_row <i>: one item in the plan, colored by its action.
@@ -390,7 +399,7 @@ plan_row() {
   name="$(printf "%-${PLAN_WIDTH}s" "${I_NAME[$1]}")"
   kind="$(printf '%-14s' "$(installer "${I_KIND[$1]}")")"
   case "${I_ACTION[$1]}" in
-    install) printf '     %s %s %s %s\n' "$(paint "$GREEN" +)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GREEN" install)" ;;
+    install) printf '     %s %s %s %s\n' "$(paint "$GREEN" +)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GREEN" "$(verb "${I_KIND[$1]}")")" ;;
     skip) printf '     %s %s %s %s\n' "$(paint "$GRAY" −)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GRAY" "skipped by you")" ;;
     none) printf '%s\n' "$(paint "$DIM" "     · $name $kind installed")" ;;
   esac
@@ -501,7 +510,7 @@ INSTALLED=0 SKIPPED=0
 # when cargo is missing (no dependency resolution: Rust comes from Dev tools).
 run_item() {
   local id="${I_ID[$1]}" name="${I_NAME[$1]}"
-  run_step "$GREEN" "$name" "$(installer "${I_KIND[$1]}")" install
+  run_step "$GREEN" "$name" "$(installer "${I_KIND[$1]}")" "$(verb "${I_KIND[$1]}")"
   if [ "${I_KIND[$1]}" = crate ] && ! command -v cargo > /dev/null; then
     note "Skipped: cargo was not found." "$name was skipped: cargo was not found. Install Rust (Dev tools) and run again."
     SKIPPED=$((SKIPPED + 1))
@@ -514,8 +523,13 @@ run_item() {
       brew install --cask "$id"
       ;;
     crate) cargo install "$id" ;;
+    clone) git clone --quiet "$REPO_URL" "$id" ;;
   esac
-  ok "$name installed"
+  if [ "${I_KIND[$1]}" = clone ]; then
+    ok "Cloned into $name"
+  else
+    ok "$name installed"
+  fi
   INSTALLED=$((INSTALLED + 1))
   if [ -n "${I_NOTE[$1]}" ]; then
     note "${I_NOTE[$1]}"

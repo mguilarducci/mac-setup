@@ -39,7 +39,9 @@ banner "install only"
 
 # ---------------------------------------------------------------------------
 # Prerequisites: Homebrew, git, gum, and this repo (for the files in config/).
-# They are listed first and installed only after one yes/no question.
+# Without gum they are listed first and installed after one yes/no question.
+# When gum (and so Homebrew) is already here, they go through the menus and
+# the plan like every other item (the "Prerequisites" group below).
 # ---------------------------------------------------------------------------
 if [ -n "$SCRIPT_DIR" ] && [ -d "$SCRIPT_DIR/config" ]; then
   REPO_DIR="$SCRIPT_DIR"
@@ -51,70 +53,69 @@ if [ -x "$BREW_BIN" ]; then eval "$("$BREW_BIN" shellenv bash)"; fi
 
 NEED_BREW=false NEED_FORMULAS=() NEED_CLONE=false
 command -v brew > /dev/null || NEED_BREW=true
-# git and gum come from Homebrew (macOS's own git is only a stub until the
-# developer tools are installed).
-for formula in git gum; do
-  if $NEED_BREW || ! brew list --formula "$formula" &> /dev/null; then NEED_FORMULAS+=("$formula"); fi
-done
-[ -d "$REPO_DIR/.git" ] || [ "$REPO_DIR" = "$SCRIPT_DIR" ] || NEED_CLONE=true
-
-todo=${#NEED_FORMULAS[@]}
-if $NEED_BREW; then todo=$((todo + 1)); fi
-if $NEED_CLONE; then todo=$((todo + 1)); fi
-header "Prerequisites" "$(join_counts "$((4 - todo)) ready" "$todo to do")"
-if $NEED_BREW; then prereq_row false Homebrew missing; else prereq_row true Homebrew; fi
-for formula in git gum; do
-  case " ${NEED_FORMULAS[*]:-} " in
-    *" $formula "*) prereq_row false "$formula" missing ;;
-    *) prereq_row true "$formula" ;;
-  esac
-done
-if $NEED_CLONE; then prereq_row false "$REPO_SHOWN" "not cloned"; else prereq_row true "$REPO_SHOWN"; fi
-
-if [ "$todo" -gt 0 ]; then
-  plan=()
-  if $NEED_BREW; then plan+=("installs Homebrew"); fi
-  if [ ${#NEED_FORMULAS[@]} -gt 0 ]; then plan+=("installs $(join_and "${NEED_FORMULAS[@]}") with brew"); fi
-  if $NEED_CLONE; then plan+=("clones $REPO_SHOWN"); fi
-  sentence="$(join_then "${plan[@]}")"
-  printf '\n   %s.\n\n' "$(tr '[:lower:]' '[:upper:]' <<< "${sentence:0:1}")${sentence:1}"
-  if ! confirm "Continue?"; then
-    printf '\n   %s\n\n' "$(paint "$GRAY" "Nothing was changed.")"
-    exit 0
-  fi
-  echo
+if $USE_GUM && ! $NEED_BREW; then
+  PREREQS_AS_ITEMS=true
+else
+  PREREQS_AS_ITEMS=false
 fi
 
-# Installers run attached to the terminal: the Homebrew installer asks for
-# the password.
-if $NEED_BREW; then
-  run_step "$GREEN" Homebrew installer install
-  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-  eval "$("$BREW_BIN" shellenv bash)"
-  ok "Homebrew installed"
-fi
-for formula in "${NEED_FORMULAS[@]+"${NEED_FORMULAS[@]}"}"; do
-  run_step "$GREEN" "$formula" "brew formula" install
-  brew install "$formula"
-  ok "$formula installed"
-done
-# gum draws the menus and questions from here on: https://github.com/charmbracelet/gum
-enable_gum
+if ! $PREREQS_AS_ITEMS; then
+  # git and gum come from Homebrew (macOS's own git is only a stub until the
+  # developer tools are installed).
+  for formula in git gum; do
+    if $NEED_BREW || ! brew list --formula "$formula" &> /dev/null; then NEED_FORMULAS+=("$formula"); fi
+  done
+  [ -d "$REPO_DIR/.git" ] || [ "$REPO_DIR" = "$SCRIPT_DIR" ] || NEED_CLONE=true
 
-if $NEED_CLONE; then
-  run_step "$GREEN" "$REPO_SHOWN" git clone
-  git clone --quiet "$REPO_URL" "$REPO_DIR"
-  ok "Cloned into $REPO_SHOWN"
-elif [ "$REPO_DIR" = "$REPO_CLONE" ]; then
-  if git -C "$REPO_DIR" pull --ff-only --quiet; then
-    ok "$REPO_SHOWN is up to date"
-  else
-    note "Could not update $REPO_SHOWN; using it as it is"
+  todo=${#NEED_FORMULAS[@]}
+  if $NEED_BREW; then todo=$((todo + 1)); fi
+  if $NEED_CLONE; then todo=$((todo + 1)); fi
+  header "Prerequisites" "$(join_counts "$((4 - todo)) ready" "$todo to do")"
+  if $NEED_BREW; then prereq_row false Homebrew missing; else prereq_row true Homebrew; fi
+  for formula in git gum; do
+    case " ${NEED_FORMULAS[*]:-} " in
+      *" $formula "*) prereq_row false "$formula" missing ;;
+      *) prereq_row true "$formula" ;;
+    esac
+  done
+  if $NEED_CLONE; then prereq_row false "$REPO_SHOWN" "not cloned"; else prereq_row true "$REPO_SHOWN"; fi
+
+  if [ "$todo" -gt 0 ]; then
+    plan=()
+    if $NEED_BREW; then plan+=("installs Homebrew"); fi
+    if [ ${#NEED_FORMULAS[@]} -gt 0 ]; then plan+=("installs $(join_and "${NEED_FORMULAS[@]}") with brew"); fi
+    if $NEED_CLONE; then plan+=("clones $REPO_SHOWN"); fi
+    sentence="$(join_then "${plan[@]}")"
+    printf '\n   %s.\n\n' "$(tr '[:lower:]' '[:upper:]' <<< "${sentence:0:1}")${sentence:1}"
+    if ! confirm "Continue?"; then
+      printf '\n   %s\n\n' "$(paint "$GRAY" "Nothing was changed.")"
+      exit 0
+    fi
+    echo
   fi
+
+  # Installers run attached to the terminal: the Homebrew installer asks for
+  # the password.
+  if $NEED_BREW; then
+    run_step "$GREEN" Homebrew installer install
+    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    eval "$("$BREW_BIN" shellenv bash)"
+    ok "Homebrew installed"
+  fi
+  for formula in "${NEED_FORMULAS[@]+"${NEED_FORMULAS[@]}"}"; do
+    run_step "$GREEN" "$formula" "brew formula" install
+    brew install "$formula"
+    ok "$formula installed"
+  done
+  if $NEED_CLONE; then
+    run_step "$GREEN" "$REPO_SHOWN" git clone
+    git clone --quiet "$REPO_URL" "$REPO_DIR"
+    ok "Cloned into $REPO_SHOWN"
+  fi
+  # gum draws the menus and questions from here on: https://github.com/charmbracelet/gum
+  enable_gum
 fi
 CONFIG_DIR="$REPO_DIR/config"
-detail "clone destination" "$REPO_DIR"
-repo_details "$REPO_DIR"
 
 # ---------------------------------------------------------------------------
 # Tools, by category. Each line declares an item; install_items installs the
@@ -124,6 +125,13 @@ repo_details "$REPO_DIR"
 #   crate <crate> <name>
 #   item_note <text>   (shown after the item above)
 # ---------------------------------------------------------------------------
+
+# Only offered when gum was already installed (see Prerequisites above);
+# otherwise they are done by now and show as already installed.
+group "Prerequisites"
+formula git "git"
+formula gum "gum"
+clone "$REPO_DIR" "$REPO_SHOWN"
 
 # ---------------------------------------------------------------------------
 # Terminal, prompts & shell tools. Ghostty and Starship use the Nerd Font.
@@ -198,6 +206,20 @@ formula openbao "OpenBao"
 # ever upgraded here.
 # ---------------------------------------------------------------------------
 header "Checking" "installed packages"
+# The config files come from this repo: a local clone is used as it is, an
+# existing ~/.mac-setup is fast-forwarded (a missing one is cloned with the
+# Prerequisites items).
+if [ "$REPO_DIR" != "$REPO_CLONE" ]; then
+  ok "Using the local clone $REPO_SHOWN"
+  repo_details "$REPO_DIR"
+elif [ -d "$REPO_DIR/.git" ]; then
+  if git -C "$REPO_DIR" pull --ff-only --quiet; then
+    ok "$REPO_SHOWN is up to date"
+  else
+    note "Could not update $REPO_SHOWN; using it as it is"
+  fi
+  repo_details "$REPO_DIR"
+fi
 check_items
 plan_items
 choose_items
