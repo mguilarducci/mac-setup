@@ -218,12 +218,23 @@ read_config() {
   add_line "$file" "$want"
 }
 
+# has_read_config <notes file> <config dir> <path under config dir>: true when
+# read_config has nothing to do.
+has_read_config() {
+  grep -qxF "Also read $2/$3." "$1" 2> /dev/null
+}
+
+# linked <source> <target>: true when <target> already links to <source>.
+linked() {
+  [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]
+}
+
 # link <source> <target>
 # Points <target> at <source> with a symlink. A symlink already at <target>
 # is replaced; a real file or directory is moved to <target>.bak.<timestamp>.
 link() {
   local src="$1" dst="$2" backup
-  if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
+  if linked "$src" "$dst"; then
     skip "$dst already links to $src"
     return
   fi
@@ -268,8 +279,9 @@ repo_details() {
 # ---------------------------------------------------------------------------
 I_GROUP=() I_KIND=() I_ID=() I_NAME=() I_APP=() I_NOTE=() I_CONF=()
 I_STATUS=() # set by check_items: missing or installed
-I_ACTION=() # set by plan_items: install, or none when already installed;
-#             skip when deselected in a menu
+I_CONF_OK=() # set by check_items: true when the item's config is linked
+I_ACTION=()  # set by plan_items: install, config (only its config is missing),
+#              or none when already done; skip when deselected in a menu
 GROUP=""
 
 # group <name>: the category for the items declared after it.
@@ -307,7 +319,7 @@ item_note() {
 # check_items: sets I_STATUS for every item from one look at brew and cargo,
 # under the spinner (read-only, nothing here can prompt).
 check_items() {
-  local dir i id missing=0
+  local dir i id missing=0 links
   dir="$(mktemp -d)"
   spin "Looking at installed packages…" bash -c '
     brew list --formula -1 > "$1/formulas"
@@ -333,13 +345,31 @@ check_items() {
   done
   rm -rf "$dir"
   ok "${#I_ID[@]} packages checked" "$missing missing"
+
+  missing=0 links=0
+  for ((i = 0; i < ${#I_ID[@]}; i++)); do
+    I_CONF_OK[i]=true
+    if [ -z "${I_CONF[i]}" ]; then continue; fi
+    links=$((links + 1))
+    if ! "${I_CONF[i]}" linked; then
+      I_CONF_OK[i]=false
+      missing=$((missing + 1))
+    fi
+  done
+  ok "$links config links checked" "$missing missing"
 }
 
 # plan_items: decides each item's action from its status.
 plan_items() {
   local i
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
-    if [ "${I_STATUS[i]}" = missing ]; then I_ACTION[i]=install; else I_ACTION[i]=none; fi
+    if [ "${I_STATUS[i]}" = missing ]; then
+      I_ACTION[i]=install
+    elif ! ${I_CONF_OK[i]}; then
+      I_ACTION[i]=config
+    else
+      I_ACTION[i]=none
+    fi
   done
 }
 
@@ -402,7 +432,17 @@ verb() {
 
 # conf_runs <i>: true when item <i>'s config is linked in this run.
 conf_runs() {
-  [ -n "${I_CONF[$1]}" ] && [ "${I_ACTION[$1]}" = install ]
+  [ -n "${I_CONF[$1]}" ] && { [ "${I_ACTION[$1]}" = install ] || [ "${I_ACTION[$1]}" = config ]; }
+}
+
+# item_label <i>: the item in a menu: "Name", or "Name (config)" when only its
+# config is missing.
+item_label() {
+  if [ "${I_ACTION[$1]}" = config ]; then
+    printf '%s (config)' "${I_NAME[$1]}"
+  else
+    printf '%s' "${I_NAME[$1]}"
+  fi
 }
 
 # tally <from> <to>: counts what items <from>..<to>-1 will do: T_INSTALL,
@@ -471,7 +511,7 @@ choose_items() {
     tally "$i" "$end"
     labels=()
     for ((j = i; j < end; j++)); do
-      if [ "${I_ACTION[j]}" != none ]; then labels+=("${I_NAME[j]}"); fi
+      if [ "${I_ACTION[j]}" != none ]; then labels+=("$(item_label "$j")"); fi
     done
     if [ ${#labels[@]} -eq 0 ]; then
       header "${I_GROUP[i]}" "$(join_counts "nothing to do" "$T_KEPT already done")"
@@ -480,7 +520,7 @@ choose_items() {
     header "${I_GROUP[i]}" "$(join_counts "${#labels[@]} to do" "$T_KEPT already done")"
     chosen="$(menu "${labels[@]}")"
     for ((j = i; j < end; j++)); do
-      if [ "${I_ACTION[j]}" != none ] && ! grep -qxF "${I_NAME[j]}" <<< "$chosen"; then
+      if [ "${I_ACTION[j]}" != none ] && ! grep -qxF "$(item_label "$j")" <<< "$chosen"; then
         I_ACTION[j]=skip
       fi
     done
@@ -560,9 +600,8 @@ run_item() {
 
 # run_config <i>: links item <i>'s config.
 run_config() {
-  echo
   run_step "$VIOLET" "${I_NAME[$1]}" config link
-  "${I_CONF[$1]}"
+  "${I_CONF[$1]}" link
   LINKED=$((LINKED + 1))
 }
 
@@ -578,10 +617,13 @@ install_items() {
       fi
       first=true
     fi
-    if [ "${I_ACTION[i]}" = install ]; then
+    if [ "${I_ACTION[i]}" = install ] || conf_runs "$i"; then
       if ! $first; then echo; fi
-      run_item "$i"
       first=false
+    fi
+    if [ "${I_ACTION[i]}" = install ]; then
+      run_item "$i"
+      if conf_runs "$i"; then echo; fi
     fi
     if conf_runs "$i"; then
       run_config "$i"

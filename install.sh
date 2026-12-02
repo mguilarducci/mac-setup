@@ -120,28 +120,36 @@ CONFIG_DIR="$REPO_DIR/config"
 # ---------------------------------------------------------------------------
 # App config: only the config files are symlinks into config/. Whatever the
 # apps write next to them (lock files, state) stays out of the repo. Each
-# function belongs to an item (item_config) and runs right after it.
+# function belongs to an item (item_config) and is called with "linked" to
+# check the links, or "link" to make them.
 # ---------------------------------------------------------------------------
 conf_starship() {
-  link "$CONFIG_DIR/starship/starship.toml" "$HOME/.config/starship.toml"
+  "$1" "$CONFIG_DIR/starship/starship.toml" "$HOME/.config/starship.toml"
 }
 conf_atuin() {
-  link "$CONFIG_DIR/atuin/config.toml" "$HOME/.atuin/config.toml"
+  "$1" "$CONFIG_DIR/atuin/config.toml" "$HOME/.atuin/config.toml"
 }
 conf_ghostty() {
-  link "$CONFIG_DIR/ghostty/config.ghostty" "$HOME/.config/ghostty/config.ghostty"
+  "$1" "$CONFIG_DIR/ghostty/config.ghostty" "$HOME/.config/ghostty/config.ghostty"
 }
 conf_nvim() {
   local file
   for file in init.lua lua .neoconf.json stylua.toml; do
-    link "$CONFIG_DIR/nvim/$file" "$HOME/.config/nvim/$file"
+    "$1" "$CONFIG_DIR/nvim/$file" "$HOME/.config/nvim/$file" || return 1
   done
-  note "Run nvim once to install the plugins, then :LazyHealth to check the setup."
+  if [ "$1" = link ]; then
+    note "Run nvim once to install the plugins, then :LazyHealth to check the setup."
+  fi
 }
 # Herdr's agents read AGENTS.local.md; this points them at the rules that keep
 # config/herdr-app/personal-mods.json (the installed community mods) in sync.
 conf_herdr() {
-  read_config "$HOME/.config/herdr-app/AGENTS.local.md" "$CONFIG_DIR" herdr-app/sync.md
+  local notes="$HOME/.config/herdr-app/AGENTS.local.md"
+  if [ "$1" = linked ]; then
+    has_read_config "$notes" "$CONFIG_DIR" herdr-app/sync.md
+    return
+  fi
+  read_config "$notes" "$CONFIG_DIR" herdr-app/sync.md
   note "To get the Herdr mods back, ask an agent in Herdr to restore them."
 }
 
