@@ -104,8 +104,12 @@ skip() {
   printf '   %s\n' "$(paint "$GRAY" "· $1")"
 }
 
+# note <message> [message for the end]: a warning, shown now and again in the
+# Warnings block at the end (with the second message when given).
+WARNINGS=()
 note() {
   printf '   %s\n' "$(paint "$YELLOW" "! $1")"
+  WARNINGS+=("${2:-$1}")
 }
 
 # detail <key> <value>: an indented gray key/value line under the previous message.
@@ -409,11 +413,20 @@ run_step() {
   printf '   %s %s %s\n' "$(paint "$1" '→')" "$(paint "$ACCENT" "$2  $3")" "$(paint "$GRAY" "· $4")"
 }
 
+# What the run did, for the summary at the end.
+INSTALLED=0 SKIPPED=0
+
 # run_item <i>: installs one item. The installer prints straight to the
-# terminal, so its password and confirmation prompts work.
+# terminal, so its password and confirmation prompts work. A crate is skipped
+# when cargo is missing (no dependency resolution: Rust comes from Dev tools).
 run_item() {
   local id="${I_ID[$1]}" name="${I_NAME[$1]}"
   run_step "$GREEN" "$name" "$(installer "${I_KIND[$1]}")" install
+  if [ "${I_KIND[$1]}" = crate ] && ! command -v cargo > /dev/null; then
+    note "Skipped: cargo was not found." "$name was skipped: cargo was not found. Install Rust (Dev tools) and run again."
+    SKIPPED=$((SKIPPED + 1))
+    return
+  fi
   case "${I_KIND[$1]}" in
     formula) brew install "$id" ;;
     cask)
@@ -423,6 +436,7 @@ run_item() {
     crate) cargo install "$id" ;;
   esac
   ok "$name installed"
+  INSTALLED=$((INSTALLED + 1))
   if [ -n "${I_NOTE[$1]}" ]; then
     note "${I_NOTE[$1]}"
   fi
@@ -483,7 +497,15 @@ use_tap_cask() {
   fi
 }
 
+# finish: the warnings collected during the run, then the summary.
 finish() {
-  header "All set"
+  local i
+  if [ ${#WARNINGS[@]} -gt 0 ]; then
+    header "Warnings" "${#WARNINGS[@]}"
+    for ((i = 0; i < ${#WARNINGS[@]}; i++)); do
+      printf '   %s\n' "$(paint "$YELLOW" "! ${WARNINGS[i]}")"
+    done
+  fi
+  header "All set" "$(join_counts "$INSTALLED installed" "$SKIPPED skipped")"
   printf '   %s\n\n' "$(paint "$GRAY" "Open a new terminal to load the changes.")"
 }
