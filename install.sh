@@ -33,6 +33,8 @@ fi
 # for the rest of this run.
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
+# When gum is already installed, the banner and messages use it from the start.
+enable_gum
 banner "install only"
 
 # ---------------------------------------------------------------------------

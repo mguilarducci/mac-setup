@@ -61,11 +61,17 @@ enable_gum() {
 }
 
 # banner <mode>: the program banner, a rounded fuchsia box with the mode in gray.
+# Before gum exists, the same box is drawn by hand.
 banner() {
   local text="mac-setup  $1" line="" i
+  if $USE_GUM; then
+    gum style --border rounded --border-foreground "$ACCENT" --padding "0 2" --margin "1 1 0 1" \
+      "$(paint "$ACCENT" mac-setup bold)  $(paint "$GRAY" "$1")"
+    return
+  fi
   for ((i = 0; i < ${#text} + 4; i++)); do line+="─"; done
   printf '\n %s\n' "$(paint "$ACCENT" "╭${line}╮")"
-  printf ' %s  %s%s  %s  %s\n' "$(paint "$ACCENT" '│')" "$BOLD" "$(paint "$ACCENT" mac-setup)" \
+  printf ' %s  %s  %s  %s\n' "$(paint "$ACCENT" '│')" "$(paint "$ACCENT" mac-setup bold)" \
     "$(paint "$GRAY" "$1")" "$(paint "$ACCENT" '│')"
   printf ' %s\n' "$(paint "$ACCENT" "╰${line}╯")"
 }
