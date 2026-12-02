@@ -93,7 +93,11 @@ step() {
 
 # ok <message> [detail]: a result, with an optional gray detail.
 ok() {
-  printf '   %s %s  %s\n' "$(paint "$GREEN" '✓')" "$1" "$(paint "$GRAY" "${2:-}")"
+  if [ -n "${2:-}" ]; then
+    printf '   %s %s  %s\n' "$(paint "$GREEN" '✓')" "$1" "$(paint "$GRAY" "$2")"
+  else
+    printf '   %s %s\n' "$(paint "$GREEN" '✓')" "$1"
+  fi
 }
 
 skip() {
@@ -359,10 +363,21 @@ plan_row() {
   esac
 }
 
+# count_group <i>: counts the changes (G_CHANGES) and the items left as they
+# are (G_KEPT) in the category that starts at item <i>.
+count_group() {
+  local j
+  G_CHANGES=0 G_KEPT=0
+  for ((j = $1; j < ${#I_ID[@]}; j++)); do
+    if [ "${I_GROUP[j]}" != "${I_GROUP[$1]}" ]; then break; fi
+    if [ "${I_ACTION[j]}" = none ]; then G_KEPT=$((G_KEPT + 1)); else G_CHANGES=$((G_CHANGES + 1)); fi
+  done
+}
+
 # show_plan: the report of every item, grouped by category, with counts.
 # Sets PLAN_CHANGES to the number of changes.
 show_plan() {
-  local i j group changes kept all_changes=0 all_done=0
+  local i all_changes=0 all_done=0
   PLAN_WIDTH=18 # at least the approved column, wider for long names
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
     if [ ${#I_NAME[i]} -gt "$PLAN_WIDTH" ]; then PLAN_WIDTH=${#I_NAME[i]}; fi
@@ -370,18 +385,13 @@ show_plan() {
   done
   header "Plan" "$(join_counts "$(count "$all_changes" change)" "$all_done already done")"
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
-    group="${I_GROUP[i]}"
-    if [ "$i" -gt 0 ] && [ "${I_GROUP[i - 1]}" = "$group" ]; then
+    if [ "$i" -gt 0 ] && [ "${I_GROUP[i - 1]}" = "${I_GROUP[i]}" ]; then
       plan_row "$i"
       continue
     fi
-    changes=0 kept=0
-    for ((j = i; j < ${#I_ID[@]}; j++)); do
-      if [ "${I_GROUP[j]}" != "$group" ]; then break; fi
-      if [ "${I_ACTION[j]}" = none ]; then kept=$((kept + 1)); else changes=$((changes + 1)); fi
-    done
+    count_group "$i"
     if [ "$i" -gt 0 ]; then echo; fi
-    category "$group" "$(join_counts "$(count "$changes" change)" "$kept done")"
+    category "${I_GROUP[i]}" "$(join_counts "$(count "$G_CHANGES" change)" "$G_KEPT done")"
     plan_row "$i"
   done
   PLAN_CHANGES=$all_changes
@@ -393,26 +403,47 @@ show_plan() {
   fi
 }
 
-# install_items: runs each item's action, category by category. Installed
-# crates still go to install_crate, which offers to update them.
+# run_step <color> <name> <installer> <action>: announces what runs next. The
+# arrow takes the action's color.
+run_step() {
+  printf '   %s %s %s\n' "$(paint "$1" '→')" "$(paint "$ACCENT" "$2  $3")" "$(paint "$GRAY" "· $4")"
+}
+
+# run_item <i>: installs one item. The installer prints straight to the
+# terminal, so its password and confirmation prompts work.
+run_item() {
+  local id="${I_ID[$1]}" name="${I_NAME[$1]}"
+  run_step "$GREEN" "$name" "$(installer "${I_KIND[$1]}")" install
+  case "${I_KIND[$1]}" in
+    formula) brew install "$id" ;;
+    cask)
+      case "$id" in */*/*) use_tap_cask "$id" ;; esac
+      brew install --cask "$id"
+      ;;
+    crate) cargo install "$id" ;;
+  esac
+  ok "$name installed"
+  if [ -n "${I_NOTE[$1]}" ]; then
+    note "${I_NOTE[$1]}"
+  fi
+}
+
+# install_items: runs the plan, category by category. Categories with nothing
+# to do are left out.
 install_items() {
-  local i last=""
+  local i first
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
-    if [ "${I_GROUP[i]}" != "$last" ]; then
-      last="${I_GROUP[i]}"
-      header "$last"
+    if [ "$i" -eq 0 ] || [ "${I_GROUP[i - 1]}" != "${I_GROUP[i]}" ]; then
+      count_group "$i"
+      if [ "$G_CHANGES" -gt 0 ]; then
+        header "${I_GROUP[i]}" "$G_CHANGES of $(count "$PLAN_CHANGES" change)"
+      fi
+      first=true
     fi
-    if [ "${I_ACTION[i]}" = none ] && [ "${I_KIND[i]}" != crate ]; then
-      skip "${I_NAME[i]} is already installed"
-      continue
-    fi
-    case "${I_KIND[i]}" in
-      formula) install_formula "${I_ID[i]}" "${I_NAME[i]}" ;;
-      cask) install_cask "${I_ID[i]}" "${I_NAME[i]}" "${I_APP[i]}" ;;
-      crate) install_crate "${I_ID[i]}" "${I_NAME[i]}" ;;
-    esac
-    if [ -n "${I_NOTE[i]}" ]; then
-      note "${I_NOTE[i]}"
+    if [ "${I_ACTION[i]}" = install ]; then
+      if ! $first; then echo; fi
+      run_item "$i"
+      first=false
     fi
   done
 }
@@ -428,30 +459,6 @@ install_formula() {
   step "Installing $name..."
   detail type formula
   brew install "$formula"
-  ok "$name installed"
-}
-
-# install_crate <crate> <name>
-# Builds a crate from crates.io with cargo. brew upgrade doesn't cover crates,
-# so if it is already installed this asks whether to update it.
-install_crate() {
-  local crate="$1" name="$2"
-  if cargo install --list | grep -q "^$crate v"; then
-    if confirm "$name is already installed. Update it?"; then
-      step "Updating $name..."
-      detail type crate
-      # cargo install rebuilds only when crates.io has a newer version.
-      cargo install "$crate"
-      ok "$name is up to date"
-    else
-      skip "$name is already installed"
-      detail type crate
-    fi
-    return
-  fi
-  step "Installing $name..."
-  detail type crate
-  cargo install "$crate"
   ok "$name installed"
 }
 
@@ -474,41 +481,6 @@ use_tap_cask() {
     brew trust --cask "$cask"
     ok "Trusted $cask"
   fi
-}
-
-# install_cask <cask> <name> [App.app]
-# <cask> can be a third-party cask (user/tap/cask); see use_tap_cask.
-# When an app name is given and that app is already in /Applications but was
-# not installed by Homebrew (e.g. downloaded from the website), the cask is
-# skipped; otherwise brew would fail because the app already exists.
-install_cask() {
-  local cask="$1" name="$2" app="${3:-}" tap=""
-  case "$cask" in */*/*)
-    tap="${cask%/*}"
-    use_tap_cask "$cask"
-    ;;
-  esac
-  if brew list --cask "$cask" &> /dev/null; then
-    skip "$name is already installed"
-    cask_details "$app" "$tap"
-    return
-  fi
-  if [ -n "$app" ] && [ -d "/Applications/$app" ]; then
-    skip "$name is already in /Applications/$app (installed outside Homebrew)"
-    cask_details "$app" "$tap"
-    return
-  fi
-  step "Installing $name..."
-  cask_details "$app" "$tap"
-  brew install --cask "$cask"
-  ok "$name installed"
-}
-
-# cask_details <App.app or ""> <tap or "">
-cask_details() {
-  detail type cask
-  if [ -n "$1" ]; then detail app "$1"; fi
-  if [ -n "$2" ]; then detail tap "$2"; fi
 }
 
 finish() {

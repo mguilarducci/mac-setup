@@ -22,7 +22,7 @@ Running `install.sh` end to end installs software and rewrites `~/.zprofile`, `~
 
 - **`install.sh`** is a flat sequence of `section` blocks. It must keep working when piped from `curl` (no local checkout): it sources `lib.sh` from next to itself if present, otherwise downloads and `eval`s it from GitHub `HEAD`, and clones the repo to `~/.mac-setup` (or `git pull --ff-only` if already cloned) to get `config/`. When run from a checkout, it uses that checkout's `config/` directly.
 - **`lib.sh`** holds every helper. Everything must be idempotent and report via `ok` / `skip` / `note` / `step` (plus `detail` for key/value lines under a message):
-  - `install_formula <formula> <name>` / `install_cask <cask> <name> [App.app]` — skip if brew already has it; for casks, pass the `.app` name so apps installed outside Homebrew are skipped instead of making brew fail.
+  - Tools are declared, not installed on the spot: `group "<category>"`, then `formula <formula> <name>` / `cask <cask> <name> [App.app]` / `crate <crate> <name>` lines (plus `item_note <text>`). `check_items` decides what is missing, `show_plan` reports it, and `install_items` runs it after the confirmation. For casks, pass the `.app` name so apps installed outside Homebrew count as installed instead of making brew fail.
   - `link <src> <dst>` — symlinks a config file; existing real files are moved to `<dst>.bak.<timestamp>`.
   - `source_config <rc> <dir> <rel>` — adds a `source "<repo>/config/<rel>"` line to an rc file and removes lines pointing at the same file in another copy of the repo.
   - `add_line` / `remove_line` / `remove_block` — exact-match edits, used to migrate away from what older versions of the script wrote.
@@ -33,5 +33,5 @@ Running `install.sh` end to end installs software and rewrites `~/.zprofile`, `~
 
 ## Conventions
 
-- Commits/PR titles use conventional prefixes (`feat:`, `fix:`, `refactor:`, `chore:`). Adding a tool is usually one `install_formula`/`install_cask` line in the right section, plus a comment if another tool depends on it.
+- Commits/PR titles use conventional prefixes (`feat:`, `fix:`, `refactor:`, `chore:`). Adding a tool is usually one `formula`/`cask` line in the right group, plus a comment if another tool depends on it.
 - Comments and user-facing messages are short, plain English.
