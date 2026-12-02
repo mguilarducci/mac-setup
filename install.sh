@@ -252,6 +252,13 @@ formula node "Node.js"
 # Rust's cargo builds the crates (crate items).
 formula rust "Rust"
 formula shellcheck "ShellCheck"
+formula go "go"
+# uv manages Python projects and versions; pipx installs Python CLIs into
+# ~/.local/bin (already on the PATH, see above).
+formula uv "uv"
+formula pipx "pipx"
+# Trunk's launcher (trunk check, trunk fmt); a CLI, no app.
+cask trunk-io "trunk-io"
 cask docker-desktop "Docker Desktop" "Docker.app"
 item_note "Open Docker Desktop once to accept the license: open -a Docker"
 formula mosquitto "Mosquitto (mosquitto_sub, mosquitto_pub)"
