@@ -84,7 +84,7 @@ header() {
 
 # category <title> [subtitle]: a header without bold, for groups inside a header.
 category() {
-  printf '\n   %s  %s\n' "$(paint "$ACCENT" "$1")" "$(paint "$GRAY" "${2:-}")"
+  printf '   %s  %s\n' "$(paint "$ACCENT" "$1")" "$(paint "$GRAY" "${2:-}")"
 }
 
 step() {
@@ -260,6 +260,7 @@ repo_details() {
 # ---------------------------------------------------------------------------
 I_GROUP=() I_KIND=() I_ID=() I_NAME=() I_APP=() I_NOTE=()
 I_STATUS=() # set by check_items: missing or installed
+I_ACTION=() # set by plan_items: install, or none when already installed
 GROUP=""
 
 # group <name>: the category for the items declared after it.
@@ -315,7 +316,82 @@ check_items() {
   ok "${#I_ID[@]} packages checked" "$missing missing"
 }
 
-# install_items: installs the missing items, category by category. Installed
+# plan_items: decides each item's action from its status.
+plan_items() {
+  local i
+  for ((i = 0; i < ${#I_ID[@]}; i++)); do
+    if [ "${I_STATUS[i]}" = missing ]; then I_ACTION[i]=install; else I_ACTION[i]=none; fi
+  done
+}
+
+# count <n> <word>: "1 change", "3 changes".
+count() {
+  if [ "$1" -eq 1 ]; then printf '%s %s' "$1" "$2"; else printf '%s %ss' "$1" "$2"; fi
+}
+
+# join_counts <part>...: joins the parts with " · ", leaving out those that
+# start with 0 ("0 done").
+join_counts() {
+  local out="" part
+  for part in "$@"; do
+    case "$part" in 0\ *) ;; *) out="${out:+$out · }$part" ;; esac
+  done
+  printf '%s' "$out"
+}
+
+# installer <kind>: how an item is installed, as shown to the user.
+installer() {
+  case "$1" in
+    formula) printf 'brew formula' ;;
+    cask) printf 'brew cask' ;;
+    crate) printf 'cargo' ;;
+  esac
+}
+
+# plan_row <i>: one item in the plan, colored by its action.
+plan_row() {
+  local name kind
+  name="$(printf "%-${PLAN_WIDTH}s" "${I_NAME[$1]}")"
+  kind="$(printf '%-14s' "$(installer "${I_KIND[$1]}")")"
+  case "${I_ACTION[$1]}" in
+    install) printf '     %s %s %s %s\n' "$(paint "$GREEN" +)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GREEN" install)" ;;
+    none) printf '%s\n' "$(paint "$DIM" "     · $name $kind installed")" ;;
+  esac
+}
+
+# show_plan: the report of every item, grouped by category, with counts.
+show_plan() {
+  local i j group changes kept all_changes=0 all_done=0
+  PLAN_WIDTH=18 # at least the approved column, wider for long names
+  for ((i = 0; i < ${#I_ID[@]}; i++)); do
+    if [ ${#I_NAME[i]} -gt "$PLAN_WIDTH" ]; then PLAN_WIDTH=${#I_NAME[i]}; fi
+    if [ "${I_ACTION[i]}" = none ]; then all_done=$((all_done + 1)); else all_changes=$((all_changes + 1)); fi
+  done
+  header "Plan" "$(join_counts "$(count "$all_changes" change)" "$all_done already done")"
+  for ((i = 0; i < ${#I_ID[@]}; i++)); do
+    group="${I_GROUP[i]}"
+    if [ "$i" -gt 0 ] && [ "${I_GROUP[i - 1]}" = "$group" ]; then
+      plan_row "$i"
+      continue
+    fi
+    changes=0 kept=0
+    for ((j = i; j < ${#I_ID[@]}; j++)); do
+      if [ "${I_GROUP[j]}" != "$group" ]; then break; fi
+      if [ "${I_ACTION[j]}" = none ]; then kept=$((kept + 1)); else changes=$((changes + 1)); fi
+    done
+    if [ "$i" -gt 0 ]; then echo; fi
+    category "$group" "$(join_counts "$(count "$changes" change)" "$kept done")"
+    plan_row "$i"
+  done
+  echo
+  if [ "$all_changes" -gt 0 ]; then
+    printf '   %s\n\n' "$(paint "$GREEN" "+ $all_changes install")"
+  else
+    printf '   %s\n\n' "$(paint "$GRAY" "Nothing to change.")"
+  fi
+}
+
+# install_items: runs each item's action, category by category. Installed
 # crates still go to install_crate, which offers to update them.
 install_items() {
   local i last=""
@@ -324,7 +400,7 @@ install_items() {
       last="${I_GROUP[i]}"
       header "$last"
     fi
-    if [ "${I_STATUS[i]}" = installed ] && [ "${I_KIND[i]}" != crate ]; then
+    if [ "${I_ACTION[i]}" = none ] && [ "${I_KIND[i]}" != crate ]; then
       skip "${I_NAME[i]} is already installed"
       continue
     fi

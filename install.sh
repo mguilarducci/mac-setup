@@ -160,6 +160,8 @@ formula openbao "OpenBao"
 # ---------------------------------------------------------------------------
 header "Checking" "installed packages"
 check_items
+plan_items
+show_plan
 install_items
 
 # ---------------------------------------------------------------------------
