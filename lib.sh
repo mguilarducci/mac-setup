@@ -348,6 +348,33 @@ join_counts() {
   printf '%s' "$out"
 }
 
+# join_and <word>...: "git", "git and gum", "a, b and c".
+join_and() {
+  local out="$1"
+  shift
+  while [ $# -gt 1 ]; do out="$out, $1"; shift; done
+  if [ $# -eq 1 ]; then out="$out and $1"; fi
+  printf '%s' "$out"
+}
+
+# join_then <part>...: "a, then b, then c".
+join_then() {
+  local out="$1"
+  shift
+  while [ $# -gt 0 ]; do out="$out, then $1"; shift; done
+  printf '%s' "$out"
+}
+
+# prereq_row <ready: true/false> <name> [reason]: a line of the prerequisites
+# list, a green ✓ when ready, a gray ○ and the reason when not.
+prereq_row() {
+  if $1; then
+    printf '   %s %s\n' "$(paint "$GREEN" ✓)" "$2"
+  else
+    printf '   %s %-13s %s\n' "$(paint "$GRAY" ○)" "$2" "$(paint "$GRAY" "$3")"
+  fi
+}
+
 # installer <kind>: how an item is installed, as shown to the user.
 installer() {
   case "$1" in
@@ -513,20 +540,6 @@ install_items() {
       first=false
     fi
   done
-}
-
-# install_formula <formula> <name>
-install_formula() {
-  local formula="$1" name="$2"
-  if brew list --formula "$formula" &> /dev/null; then
-    skip "$name is already installed"
-    detail type formula
-    return
-  fi
-  step "Installing $name..."
-  detail type formula
-  brew install "$formula"
-  ok "$name installed"
 }
 
 # use_tap_cask <user/tap/cask>

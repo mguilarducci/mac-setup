@@ -38,40 +38,79 @@ enable_gum
 banner "install only"
 
 # ---------------------------------------------------------------------------
-# Requirements: Homebrew, git, gum, and this repo (for the files in config/).
+# Prerequisites: Homebrew, git, gum, and this repo (for the files in config/).
+# They are listed first and installed only after one yes/no question.
 # ---------------------------------------------------------------------------
-header "Requirements"
-if ! command -v brew > /dev/null && [ ! -x "$BREW_BIN" ]; then
-  step "Installing Homebrew..."
-  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-  ok "Homebrew installed"
-else
-  skip "Homebrew is already installed"
-fi
-eval "$("$BREW_BIN" shellenv bash)"
-install_formula git "Git"
-
-# gum draws the menus and questions: https://github.com/charmbracelet/gum
-install_formula gum "gum"
-enable_gum
-
-# This repo. Uses the git installed above.
 if [ -n "$SCRIPT_DIR" ] && [ -d "$SCRIPT_DIR/config" ]; then
   REPO_DIR="$SCRIPT_DIR"
-  skip "Running from a local clone"
-elif [ -d "$REPO_CLONE/.git" ]; then
-  REPO_DIR="$REPO_CLONE"
-  step "Updating $REPO_DIR..."
-  if git -C "$REPO_DIR" pull --ff-only --quiet; then
-    ok "$REPO_DIR is up to date"
-  else
-    note "Could not update $REPO_DIR; using it as it is"
-  fi
 else
   REPO_DIR="$REPO_CLONE"
-  step "Cloning mac-setup into $REPO_DIR..."
+fi
+REPO_SHOWN="${REPO_DIR/#$HOME/~}"
+if [ -x "$BREW_BIN" ]; then eval "$("$BREW_BIN" shellenv bash)"; fi
+
+NEED_BREW=false NEED_FORMULAS=() NEED_CLONE=false
+command -v brew > /dev/null || NEED_BREW=true
+# git and gum come from Homebrew (macOS's own git is only a stub until the
+# developer tools are installed).
+for formula in git gum; do
+  if $NEED_BREW || ! brew list --formula "$formula" &> /dev/null; then NEED_FORMULAS+=("$formula"); fi
+done
+[ -d "$REPO_DIR/.git" ] || [ "$REPO_DIR" = "$SCRIPT_DIR" ] || NEED_CLONE=true
+
+todo=${#NEED_FORMULAS[@]}
+if $NEED_BREW; then todo=$((todo + 1)); fi
+if $NEED_CLONE; then todo=$((todo + 1)); fi
+header "Prerequisites" "$(join_counts "$((4 - todo)) ready" "$todo to do")"
+if $NEED_BREW; then prereq_row false Homebrew missing; else prereq_row true Homebrew; fi
+for formula in git gum; do
+  case " ${NEED_FORMULAS[*]:-} " in
+    *" $formula "*) prereq_row false "$formula" missing ;;
+    *) prereq_row true "$formula" ;;
+  esac
+done
+if $NEED_CLONE; then prereq_row false "$REPO_SHOWN" "not cloned"; else prereq_row true "$REPO_SHOWN"; fi
+
+if [ "$todo" -gt 0 ]; then
+  plan=()
+  if $NEED_BREW; then plan+=("installs Homebrew"); fi
+  if [ ${#NEED_FORMULAS[@]} -gt 0 ]; then plan+=("installs $(join_and "${NEED_FORMULAS[@]}") with brew"); fi
+  if $NEED_CLONE; then plan+=("clones $REPO_SHOWN"); fi
+  sentence="$(join_then "${plan[@]}")"
+  printf '\n   %s.\n\n' "$(tr '[:lower:]' '[:upper:]' <<< "${sentence:0:1}")${sentence:1}"
+  if ! confirm "Continue?"; then
+    printf '\n   %s\n\n' "$(paint "$GRAY" "Nothing was changed.")"
+    exit 0
+  fi
+  echo
+fi
+
+# Installers run attached to the terminal: the Homebrew installer asks for
+# the password.
+if $NEED_BREW; then
+  run_step "$GREEN" Homebrew installer install
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  eval "$("$BREW_BIN" shellenv bash)"
+  ok "Homebrew installed"
+fi
+for formula in "${NEED_FORMULAS[@]+"${NEED_FORMULAS[@]}"}"; do
+  run_step "$GREEN" "$formula" "brew formula" install
+  brew install "$formula"
+  ok "$formula installed"
+done
+# gum draws the menus and questions from here on: https://github.com/charmbracelet/gum
+enable_gum
+
+if $NEED_CLONE; then
+  run_step "$GREEN" "$REPO_SHOWN" git clone
   git clone --quiet "$REPO_URL" "$REPO_DIR"
-  ok "Cloned into $REPO_DIR"
+  ok "Cloned into $REPO_SHOWN"
+elif [ "$REPO_DIR" = "$REPO_CLONE" ]; then
+  if git -C "$REPO_DIR" pull --ff-only --quiet; then
+    ok "$REPO_SHOWN is up to date"
+  else
+    note "Could not update $REPO_SHOWN; using it as it is"
+  fi
 fi
 CONFIG_DIR="$REPO_DIR/config"
 detail "clone destination" "$REPO_DIR"
