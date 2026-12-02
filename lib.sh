@@ -19,33 +19,41 @@ YELLOW=3         # warnings (the terminal's own yellow)
 export CLICOLOR_FORCE=1
 
 COLOR=false
-BOLD=""
 if [ -t 1 ]; then
   COLOR=true
-  BOLD=$'\033[1m'
 fi
 
-# paint <color> <text>: prints <text> in a palette color (no newline).
-# Plain text when the output isn't a terminal.
+# paint <color> <text> [bold]: prints <text> in a palette color (no newline).
+# With gum it is gum style, as in the approved screens; before gum exists
+# (plain mode) it writes the same colors as raw terminal escapes. Plain text
+# when the output isn't a terminal.
 paint() {
-  local hex
+  local hex bold=""
+  if $USE_GUM; then
+    gum style ${3:+--bold} --foreground "$1" "$2" | tr -d '\n'
+    return
+  fi
   if ! $COLOR; then
     printf '%s' "$2"
-  elif [ "${1:0:1}" = "#" ]; then
+    return
+  fi
+  if [ -n "${3:-}" ]; then bold=$'\033[1m'; fi
+  if [ "${1:0:1}" = "#" ]; then
     hex="${1:1}"
-    printf '\033[38;2;%d;%d;%dm%s\033[0m' "0x${hex:0:2}" "0x${hex:2:2}" "0x${hex:4:2}" "$2"
+    printf '%s\033[38;2;%d;%d;%dm%s\033[0m' "$bold" "0x${hex:0:2}" "0x${hex:2:2}" "0x${hex:4:2}" "$2"
   else
-    printf '\033[38;5;%sm%s\033[0m' "$1" "$2"
+    printf '%s\033[38;5;%sm%s\033[0m' "$bold" "$1" "$2"
   fi
 }
 
 # ---------------------------------------------------------------------------
-# Logging. The same lines with or without gum: only menus and spinners need it.
+# Logging
 # ---------------------------------------------------------------------------
 USE_GUM=false
 
-# Switches menus and questions to gum when it is available and we are on a
-# terminal. Commands still print straight to the terminal.
+# Switches the log helpers (and later the menus) to gum when it is available
+# and we are on a terminal. Commands still print straight to the terminal:
+# gum only styles our messages.
 enable_gum() {
   if [ -t 1 ] && command -v gum > /dev/null; then
     USE_GUM=true
@@ -54,7 +62,7 @@ enable_gum() {
 
 # header <title> [subtitle]: bold fuchsia title, gray subtitle on the same line.
 header() {
-  printf '\n %s%s  %s\n\n' "$BOLD" "$(paint "$ACCENT" "$1")" "$(paint "$GRAY" "${2:-}")"
+  printf '\n %s  %s\n\n' "$(paint "$ACCENT" "$1" bold)" "$(paint "$GRAY" "${2:-}")"
 }
 
 # category <title> [subtitle]: a header without bold, for groups inside a header.
