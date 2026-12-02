@@ -130,10 +130,12 @@ spin() {
   fi
 }
 
-# confirm <question>: a Yes/No menu that starts on "No, cancel" and reads from
-# the terminal (also when piped from curl). Says no when there is no terminal.
+# confirm <question> [yes]: a Yes/No menu that starts on "No, cancel" (on
+# "Yes, apply" when the second argument is "yes") and reads from the terminal
+# (also when piped from curl). Says no when there is no terminal.
 confirm() {
-  local answer
+  local answer start='No\, cancel' hint="[y/N]" # --selected splits on commas
+  if [ "${2:-}" = yes ]; then start='Yes\, apply' hint="[Y/n]"; fi
   if ! { : < /dev/tty; } 2> /dev/null; then
     return 1
   fi
@@ -142,11 +144,11 @@ confirm() {
       --cursor "❯ " --cursor.foreground "$ACCENT" \
       --selected-prefix "◉ " --unselected-prefix "○ " --cursor-prefix "○ " \
       --selected.foreground "$TEXT" --item.foreground "$GRAY" \
-      --selected 'No\, cancel' "Yes, apply" "No, cancel" < /dev/tty)" # --selected splits on commas
+      --selected "$start" "Yes, apply" "No, cancel" < /dev/tty)"
     [ "$answer" = "Yes, apply" ]
   else
-    read -r -p "   $1 [y/N] " answer < /dev/tty
-    [[ "$answer" =~ ^[Yy] ]]
+    read -r -p "   $1 $hint " answer < /dev/tty
+    if [ -z "$answer" ]; then [ "${2:-}" = yes ]; else [[ "$answer" =~ ^[Yy] ]]; fi
   fi
 }
 
@@ -376,11 +378,20 @@ check_items() {
           I_STATUS[i]=installed
         fi
         ;;
-      crate) grep -q "^$id v" "$dir/crates" && I_STATUS[i]=installed ;;
+      # cargo has no outdated list: with --update an installed crate is always
+      # offered, and cargo install rebuilds it only when crates.io has a newer
+      # version (a known limitation; see the #51 spec).
+      crate)
+        if grep -q "^$id v" "$dir/crates"; then
+          I_STATUS[i]=installed
+          if $UPDATE; then I_STATUS[i]=outdated; fi
+        fi
+        ;;
       clone) [ -d "$id/config" ] && I_STATUS[i]=installed ;;
       file) I_STATUS[i]=installed ;;
     esac
     I_FROM[i]="" I_TO[i]=""
+    if [ "${I_STATUS[i]}" = outdated ]; then outdated=$((outdated + 1)); fi
     if [ "${I_STATUS[i]}" = installed ] && { [ "${I_KIND[i]}" = formula ] || [ "${I_KIND[i]}" = cask ]; }; then
       line="$(awk -v name="${id##*/}" '$1 == name { print; exit }' "$dir/outdated")"
       if [ -n "$line" ]; then
@@ -394,7 +405,7 @@ check_items() {
     if [ "${I_STATUS[i]}" = missing ]; then missing=$((missing + 1)); fi
   done
   rm -rf "$dir"
-  ok "$packages packages checked" "$(join_counts "$missing missing" "$outdated outdated")"
+  ok "$(count "$packages" package) checked" "$(join_counts "$missing missing" "$outdated outdated")"
 
   missing=0 links=0
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
@@ -406,7 +417,7 @@ check_items() {
       missing=$((missing + 1))
     fi
   done
-  ok "$links config links checked" "$missing missing"
+  ok "$(count "$links" "config link") checked" "$missing missing"
 }
 
 # plan_items: decides each item's action from its status.
@@ -538,12 +549,15 @@ group_start() {
 
 # plan_row <i>: one item in the plan, colored by its action, then its config.
 plan_row() {
-  local name kind
+  local name kind what
   name="$(printf "%-${PLAN_WIDTH}s" "${I_NAME[$1]}")"
   kind="$(printf '%-14s' "$(installer "${I_KIND[$1]}")")"
   case "${I_ACTION[$1]}" in
     install) printf '     %s %s %s %s\n' "$(paint "$GREEN" +)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GREEN" "$(verb "${I_KIND[$1]}")")" ;;
-    update) printf '     %s %s %s %s\n' "$(paint "$BLUE" ↑)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$BLUE" "update ${I_FROM[$1]} → ${I_TO[$1]}")" ;;
+    update)
+      if [ "${I_KIND[$1]}" = crate ]; then what="rebuild if newer"; else what="update ${I_FROM[$1]} → ${I_TO[$1]}"; fi
+      printf '     %s %s %s %s\n' "$(paint "$BLUE" ↑)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$BLUE" "$what")"
+      ;;
     skip) printf '     %s %s %s %s\n' "$(paint "$GRAY" −)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GRAY" "skipped by you")" ;;
     none)
       if [ "${I_KIND[$1]}" = file ]; then
@@ -682,15 +696,26 @@ conf_what() {
   if [ "${I_KIND[$1]}" = file ]; then printf '%s' "${I_ID[$1]}"; else printf 'link config'; fi
 }
 
-# run_update <i>: upgrades one brew item, output straight to the terminal.
+# run_update <i>: updates one item, output straight to the terminal. A crate
+# is rebuilt by cargo install only when crates.io has a newer version.
 run_update() {
   local id="${I_ID[$1]}" name="${I_NAME[$1]}"
   run_step "$BLUE" "$name" "$(installer "${I_KIND[$1]}")" update
-  if [ "${I_KIND[$1]}" = cask ]; then
-    brew upgrade --cask "$id"
-  else
-    brew upgrade "$id"
-  fi
+  case "${I_KIND[$1]}" in
+    cask) brew upgrade --cask "$id" ;;
+    formula) brew upgrade "$id" ;;
+    crate)
+      if ! command -v cargo > /dev/null; then
+        note "Skipped: cargo was not found." "$name was skipped: cargo was not found. Install Rust (Dev tools) and run again."
+        SKIPPED=$((SKIPPED + 1))
+        return
+      fi
+      cargo install "$id"
+      ok "$name is up to date"
+      UPDATED=$((UPDATED + 1))
+      return
+      ;;
+  esac
   ok "$name updated" "${I_TO[$1]}"
   UPDATED=$((UPDATED + 1))
 }

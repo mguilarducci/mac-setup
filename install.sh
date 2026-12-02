@@ -101,7 +101,10 @@ if ! $PREREQS_AS_ITEMS; then
     if $NEED_CLONE; then plan+=("clones $REPO_SHOWN"); fi
     sentence="$(join_then "${plan[@]}")"
     printf '\n   %s.\n\n' "$(tr '[:lower:]' '[:upper:]' <<< "${sentence:0:1}")${sentence:1}"
-    if ! confirm "Continue?"; then
+    # With --update the answer defaults to yes.
+    default=no
+    if $UPDATE; then default=yes; fi
+    if ! confirm "Continue?" "$default"; then
       printf '\n   %s\n\n' "$(paint "$GRAY" "Nothing was changed.")"
       exit 0
     fi
