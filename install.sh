@@ -162,6 +162,10 @@ header "Checking" "installed packages"
 check_items
 plan_items
 show_plan
+if [ "$PLAN_CHANGES" -gt 0 ] && ! confirm "Apply this plan?"; then
+  printf '   %s\n\n' "$(paint "$GRAY" "Nothing was changed.")"
+  exit 0
+fi
 install_items
 
 # ---------------------------------------------------------------------------

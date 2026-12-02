@@ -360,6 +360,7 @@ plan_row() {
 }
 
 # show_plan: the report of every item, grouped by category, with counts.
+# Sets PLAN_CHANGES to the number of changes.
 show_plan() {
   local i j group changes kept all_changes=0 all_done=0
   PLAN_WIDTH=18 # at least the approved column, wider for long names
@@ -383,6 +384,7 @@ show_plan() {
     category "$group" "$(join_counts "$(count "$changes" change)" "$kept done")"
     plan_row "$i"
   done
+  PLAN_CHANGES=$all_changes
   echo
   if [ "$all_changes" -gt 0 ]; then
     printf '   %s\n\n' "$(paint "$GREEN" "+ $all_changes install")"
