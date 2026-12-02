@@ -60,6 +60,16 @@ enable_gum() {
   fi
 }
 
+# banner <mode>: the program banner, a rounded fuchsia box with the mode in gray.
+banner() {
+  local text="mac-setup  $1" line="" i
+  for ((i = 0; i < ${#text} + 4; i++)); do line+="─"; done
+  printf '\n %s\n' "$(paint "$ACCENT" "╭${line}╮")"
+  printf ' %s  %s%s  %s  %s\n' "$(paint "$ACCENT" '│')" "$BOLD" "$(paint "$ACCENT" mac-setup)" \
+    "$(paint "$GRAY" "$1")" "$(paint "$ACCENT" '│')"
+  printf ' %s\n' "$(paint "$ACCENT" "╰${line}╯")"
+}
+
 # header <title> [subtitle]: bold fuchsia title, gray subtitle on the same line.
 header() {
   printf '\n %s  %s\n\n' "$(paint "$ACCENT" "$1" bold)" "$(paint "$GRAY" "${2:-}")"

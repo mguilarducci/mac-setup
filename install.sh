@@ -33,6 +33,8 @@ fi
 # for the rest of this run.
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
+banner "install only"
+
 # ---------------------------------------------------------------------------
 # Requirements: Homebrew, git, gum, and this repo (for the files in config/).
 # ---------------------------------------------------------------------------
