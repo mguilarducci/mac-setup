@@ -8,6 +8,19 @@
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/mguilarducci/mac-setup/HEAD/install.sh)"
 ```
 
+It checks what is already installed, shows one menu per category with what is missing (everything preselected), then a plan, and changes nothing until you confirm it.
+Without gum yet, the prerequisites (Homebrew, git, gum, the repo clone) are listed first with a single yes/no question.
+
+### Update
+
+By default the script only installs what is missing. To also be offered updates for what is outdated (marked `(update)` in the menus):
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/mguilarducci/mac-setup/HEAD/install.sh)" mac-setup --update
+```
+
+After the first run, `mac-setup` and `mac-setup --update` do the same. Only the items you select are updated; nothing else on the Mac is upgraded.
+
 ### Config files
 
 Config lives in [`config/`](config/) and is linked into place by `install.sh`. An app's config is linked right after the app is installed:

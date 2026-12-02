@@ -1,8 +1,22 @@
 #!/usr/bin/env bash
 #
 # Sets up a new Mac. Safe to run more than once.
+#
+#   install.sh            install what is missing
+#   install.sh --update   also offer updates for what is outdated
 
 set -euo pipefail
+
+UPDATE=false
+for arg in "$@"; do
+  case "$arg" in
+    --update) UPDATE=true ;;
+    *)
+      echo "Unknown option: $arg (the only option is --update)" >&2
+      exit 1
+      ;;
+  esac
+done
 
 ZPROFILE="$HOME/.zprofile"
 ZSHRC="$HOME/.zshrc"
@@ -35,7 +49,7 @@ export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
 # When gum is already installed, the banner and messages use it from the start.
 enable_gum
-banner "install only"
+if $UPDATE; then banner "install + update"; else banner "install only"; fi
 
 # ---------------------------------------------------------------------------
 # Prerequisites: Homebrew, git, gum, and this repo (for the files in config/).
@@ -285,8 +299,8 @@ file rc_zshrc "~/.zshrc" "add source line"
 file rc_old_lines "Old shell lines" "remove what older versions wrote"
 
 # ---------------------------------------------------------------------------
-# Check what is already installed, then install the rest. Nothing installed is
-# ever upgraded here.
+# Check what is already installed (and, with --update, what is outdated), then
+# install or update what is selected. Nothing is upgraded unless selected.
 # ---------------------------------------------------------------------------
 header "Checking" "packages and config links"
 # The config files come from this repo: a local clone is used as it is, an

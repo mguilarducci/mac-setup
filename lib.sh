@@ -6,7 +6,6 @@
 # Palette: every color the script prints, defined once. Hex colors are
 # truecolor, numbers are 256-color. gum takes the same values.
 # ---------------------------------------------------------------------------
-# shellcheck disable=SC2034 # the update color comes with --update
 ACCENT="#F780E2" # fuchsia: titles, cursor, spinner
 GREEN="#02BF87"  # install, success
 BLUE="#82AAFF"   # update
@@ -50,6 +49,7 @@ paint() {
 # ---------------------------------------------------------------------------
 # Logging
 # ---------------------------------------------------------------------------
+UPDATE="${UPDATE:-false}" # install.sh --update
 USE_GUM=false
 
 # Switches the log helpers (and later the menus) to gum when it is available
@@ -295,10 +295,11 @@ repo_details() {
 # associative arrays). Item i is I_KIND[i], I_ID[i], ...
 # ---------------------------------------------------------------------------
 I_GROUP=() I_KIND=() I_ID=() I_NAME=() I_APP=() I_NOTE=() I_CONF=()
-I_STATUS=() # set by check_items: missing or installed
+I_STATUS=() # set by check_items: missing, installed, or outdated (--update)
+I_FROM=() I_TO=() # set by check_items: the versions of an outdated item
 I_CONF_OK=() # set by check_items: true when the item's config is linked
-I_ACTION=()  # set by plan_items: install, config (only its config is missing),
-#              or none when already done; skip when deselected in a menu
+I_ACTION=()  # set by plan_items: install, update, config (only its config is
+#              missing), or none when already done; skip when deselected
 GROUP=""
 
 # group <name>: the category for the items declared after it.
@@ -340,15 +341,29 @@ item_note() {
 }
 
 # check_items: sets I_STATUS for every item from one look at brew and cargo,
-# under the spinner (read-only, nothing here can prompt).
+# under the spinner (read-only, nothing here can prompt). With --update it
+# first updates Homebrew's package lists and also looks for outdated items.
 check_items() {
-  local dir i id missing=0 links packages=0
+  local dir i id line missing=0 outdated=0 links packages=0
   dir="$(mktemp -d)"
+  if $UPDATE; then
+    if spin "Updating Homebrew…" brew update; then
+      ok "Homebrew updated" "$(brew --version | awk 'NR == 1 { print $2 }')"
+    else
+      note "Could not update Homebrew; outdated packages may be missing from the list"
+    fi
+  fi
   spin "Looking at installed packages…" bash -c '
     brew list --formula -1 > "$1/formulas"
     brew list --cask -1 > "$1/casks"
     if command -v cargo > /dev/null; then cargo install --list > "$1/crates"; else : > "$1/crates"; fi
-  ' _ "$dir"
+    # Lines like "neovim (0.11.2) < 0.11.3" or "ghostty (1.1) != 1.2".
+    : > "$1/outdated"
+    if $2; then
+      brew outdated --formula --verbose >> "$1/outdated" 2> /dev/null || true
+      brew outdated --cask --verbose >> "$1/outdated" 2> /dev/null || true
+    fi
+  ' _ "$dir" "$UPDATE"
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
     id="${I_ID[i]}"
     I_STATUS[i]=missing
@@ -365,11 +380,21 @@ check_items() {
       clone) [ -d "$id/config" ] && I_STATUS[i]=installed ;;
       file) I_STATUS[i]=installed ;;
     esac
+    I_FROM[i]="" I_TO[i]=""
+    if [ "${I_STATUS[i]}" = installed ] && { [ "${I_KIND[i]}" = formula ] || [ "${I_KIND[i]}" = cask ]; }; then
+      line="$(awk -v name="${id##*/}" '$1 == name { print; exit }' "$dir/outdated")"
+      if [ -n "$line" ]; then
+        I_STATUS[i]=outdated
+        I_FROM[i]="$(awk '{ gsub(/[()]/, "", $2); print $2 }' <<< "$line")"
+        I_TO[i]="$(awk '{ print $NF }' <<< "$line")"
+        outdated=$((outdated + 1))
+      fi
+    fi
     if [ "${I_KIND[i]}" != file ]; then packages=$((packages + 1)); fi
     if [ "${I_STATUS[i]}" = missing ]; then missing=$((missing + 1)); fi
   done
   rm -rf "$dir"
-  ok "$packages packages checked" "$missing missing"
+  ok "$packages packages checked" "$(join_counts "$missing missing" "$outdated outdated")"
 
   missing=0 links=0
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
@@ -390,6 +415,8 @@ plan_items() {
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
     if [ "${I_STATUS[i]}" = missing ]; then
       I_ACTION[i]=install
+    elif [ "${I_STATUS[i]}" = outdated ]; then
+      I_ACTION[i]=update
     elif ! ${I_CONF_OK[i]}; then
       I_ACTION[i]=config
     else
@@ -456,15 +483,23 @@ verb() {
   if [ "$1" = clone ]; then printf 'clone'; else printf 'install'; fi
 }
 
-# conf_runs <i>: true when item <i>'s config is linked in this run.
+# conf_runs <i>: true when item <i>'s config is linked in this run: with an
+# install, when only the config is missing, or with an update when it is too.
 conf_runs() {
-  [ -n "${I_CONF[$1]}" ] && { [ "${I_ACTION[$1]}" = install ] || [ "${I_ACTION[$1]}" = config ]; }
+  [ -n "${I_CONF[$1]}" ] || return 1
+  case "${I_ACTION[$1]}" in
+    install | config) return 0 ;;
+    update) ! ${I_CONF_OK[$1]} ;;
+    *) return 1 ;;
+  esac
 }
 
-# item_label <i>: the item in a menu: "Name", or "Name (config)" when only its
-# config is missing.
+# item_label <i>: the item in a menu: "Name", "Name (update)", or
+# "Name (config)" when only its config is missing.
 item_label() {
-  if [ "${I_ACTION[$1]}" = config ] && [ "${I_KIND[$1]}" != file ]; then
+  if [ "${I_ACTION[$1]}" = update ]; then
+    printf '%s (update)' "${I_NAME[$1]}"
+  elif [ "${I_ACTION[$1]}" = config ] && [ "${I_KIND[$1]}" != file ]; then
     printf '%s (config)' "${I_NAME[$1]}"
   else
     printf '%s' "${I_NAME[$1]}"
@@ -472,20 +507,21 @@ item_label() {
 }
 
 # tally <from> <to>: counts what items <from>..<to>-1 will do: T_INSTALL,
-# T_CONFIG (config links), T_SKIP (deselected), T_KEPT (already done), and
-# T_CHANGES (installs + configs).
+# T_UPDATE, T_CONFIG (config links), T_SKIP (deselected), T_KEPT (already
+# done), and T_CHANGES (installs + updates + configs).
 tally() {
   local i
-  T_INSTALL=0 T_CONFIG=0 T_SKIP=0 T_KEPT=0
+  T_INSTALL=0 T_UPDATE=0 T_CONFIG=0 T_SKIP=0 T_KEPT=0
   for ((i = $1; i < $2; i++)); do
     case "${I_ACTION[i]}" in
       install) T_INSTALL=$((T_INSTALL + 1)) ;;
+      update) T_UPDATE=$((T_UPDATE + 1)) ;;
       skip) T_SKIP=$((T_SKIP + 1)) ;;
       none) T_KEPT=$((T_KEPT + 1)) ;;
     esac
     if conf_runs "$i"; then T_CONFIG=$((T_CONFIG + 1)); fi
   done
-  T_CHANGES=$((T_INSTALL + T_CONFIG))
+  T_CHANGES=$((T_INSTALL + T_UPDATE + T_CONFIG))
 }
 
 # group_end <i>: the index after the last item of the category of item <i>.
@@ -507,6 +543,7 @@ plan_row() {
   kind="$(printf '%-14s' "$(installer "${I_KIND[$1]}")")"
   case "${I_ACTION[$1]}" in
     install) printf '     %s %s %s %s\n' "$(paint "$GREEN" +)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GREEN" "$(verb "${I_KIND[$1]}")")" ;;
+    update) printf '     %s %s %s %s\n' "$(paint "$BLUE" ↑)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$BLUE" "update ${I_FROM[$1]} → ${I_TO[$1]}")" ;;
     skip) printf '     %s %s %s %s\n' "$(paint "$GRAY" −)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GRAY" "skipped by you")" ;;
     none)
       if [ "${I_KIND[$1]}" = file ]; then
@@ -542,9 +579,13 @@ choose_items() {
   for ((i = 0; i < ${#I_ID[@]}; i = end)); do
     end="$(group_end "$i")"
     tally "$i" "$end"
+    # Updates first, then the rest.
     labels=()
     for ((j = i; j < end; j++)); do
-      if [ "${I_ACTION[j]}" != none ]; then labels+=("$(item_label "$j")"); fi
+      if [ "${I_ACTION[j]}" = update ]; then labels+=("$(item_label "$j")"); fi
+    done
+    for ((j = i; j < end; j++)); do
+      case "${I_ACTION[j]}" in none | update) ;; *) labels+=("$(item_label "$j")") ;; esac
     done
     if [ ${#labels[@]} -eq 0 ]; then
       header "${I_GROUP[i]}" "$(join_counts "nothing to do" "$T_KEPT already done")"
@@ -586,6 +627,7 @@ show_plan() {
     return
   fi
   if [ "$T_INSTALL" -gt 0 ]; then totals+="$(paint "$GREEN" "+ $T_INSTALL install")   "; fi
+  if [ "$T_UPDATE" -gt 0 ]; then totals+="$(paint "$BLUE" "↑ $T_UPDATE update")   "; fi
   if [ "$T_CONFIG" -gt 0 ]; then totals+="$(paint "$VIOLET" "◆ $T_CONFIG config")   "; fi
   if [ "$T_SKIP" -gt 0 ]; then totals+="$(paint "$GRAY" "− $T_SKIP skipped")   "; fi
   printf '   %s\n\n' "${totals%   }"
@@ -598,7 +640,7 @@ run_step() {
 }
 
 # What the run did, for the summary at the end.
-INSTALLED=0 LINKED=0 CONFIGURED=0 SKIPPED=0
+INSTALLED=0 UPDATED=0 LINKED=0 CONFIGURED=0 SKIPPED=0
 
 # run_item <i>: installs one item. The installer prints straight to the
 # terminal, so its password and confirmation prompts work. A crate is skipped
@@ -640,6 +682,19 @@ conf_what() {
   if [ "${I_KIND[$1]}" = file ]; then printf '%s' "${I_ID[$1]}"; else printf 'link config'; fi
 }
 
+# run_update <i>: upgrades one brew item, output straight to the terminal.
+run_update() {
+  local id="${I_ID[$1]}" name="${I_NAME[$1]}"
+  run_step "$BLUE" "$name" "$(installer "${I_KIND[$1]}")" update
+  if [ "${I_KIND[$1]}" = cask ]; then
+    brew upgrade --cask "$id"
+  else
+    brew upgrade "$id"
+  fi
+  ok "$name updated" "${I_TO[$1]}"
+  UPDATED=$((UPDATED + 1))
+}
+
 # run_config <i>: links item <i>'s config.
 run_config() {
   run_step "$VIOLET" "${I_NAME[$1]}" "$(conf_kind "$1")" "$(conf_what "$1")"
@@ -663,11 +718,14 @@ install_items() {
       fi
       first=true
     fi
-    if [ "${I_ACTION[i]}" = install ] || conf_runs "$i"; then
+    if [ "${I_ACTION[i]}" = install ] || [ "${I_ACTION[i]}" = update ] || conf_runs "$i"; then
       if ! $first; then echo; fi
       first=false
     fi
-    if [ "${I_ACTION[i]}" = install ]; then
+    if [ "${I_ACTION[i]}" = update ]; then
+      run_update "$i"
+      if conf_runs "$i"; then echo; fi
+    elif [ "${I_ACTION[i]}" = install ]; then
       run_item "$i"
       if conf_runs "$i"; then echo; fi
     fi
@@ -707,6 +765,6 @@ finish() {
       printf '   %s\n' "$(paint "$YELLOW" "! ${WARNINGS[i]}")"
     done
   fi
-  header "All set" "$(join_counts "$INSTALLED installed" "$LINKED linked" "$CONFIGURED configured" "$SKIPPED skipped")"
+  header "All set" "$(join_counts "$INSTALLED installed" "$UPDATED updated" "$LINKED linked" "$CONFIGURED configured" "$SKIPPED skipped")"
   printf '   %s\n\n' "$(paint "$GRAY" "Open a new terminal to load the changes.")"
 }
