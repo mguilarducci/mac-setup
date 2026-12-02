@@ -254,6 +254,55 @@ repo_details() {
   detail commit "$(git -C "$1" rev-parse --short HEAD)"
 }
 
+# ---------------------------------------------------------------------------
+# Items: the tools install.sh declares, one array per field (bash 3.2 has no
+# associative arrays). Item i is I_KIND[i], I_ID[i], ...
+# ---------------------------------------------------------------------------
+I_GROUP=() I_KIND=() I_ID=() I_NAME=() I_APP=() I_NOTE=()
+GROUP=""
+
+# group <name>: the category for the items declared after it.
+group() {
+  GROUP="$1"
+}
+
+# item <kind> <id> <name> [App.app]
+item() {
+  I_GROUP+=("$GROUP")
+  I_KIND+=("$1")
+  I_ID+=("$2")
+  I_NAME+=("$3")
+  I_APP+=("${4:-}")
+  I_NOTE+=("")
+}
+formula() { item formula "$@"; }
+cask() { item cask "$@"; }
+crate() { item crate "$@"; }
+
+# item_note <text>: a note shown after the last declared item.
+item_note() {
+  I_NOTE[${#I_NOTE[@]} - 1]="$1"
+}
+
+# install_items: installs every declared item, category by category.
+install_items() {
+  local i last=""
+  for ((i = 0; i < ${#I_ID[@]}; i++)); do
+    if [ "${I_GROUP[i]}" != "$last" ]; then
+      last="${I_GROUP[i]}"
+      header "$last"
+    fi
+    case "${I_KIND[i]}" in
+      formula) install_formula "${I_ID[i]}" "${I_NAME[i]}" ;;
+      cask) install_cask "${I_ID[i]}" "${I_NAME[i]}" "${I_APP[i]}" ;;
+      crate) install_crate "${I_ID[i]}" "${I_NAME[i]}" ;;
+    esac
+    if [ -n "${I_NOTE[i]}" ]; then
+      note "${I_NOTE[i]}"
+    fi
+  done
+}
+
 # install_formula <formula> <name>
 install_formula() {
   local formula="$1" name="$2"

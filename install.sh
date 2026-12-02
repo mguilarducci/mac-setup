@@ -91,72 +91,83 @@ detail "clone destination" "$REPO_DIR"
 repo_details "$REPO_DIR"
 
 # ---------------------------------------------------------------------------
+# Tools, by category. Each line declares an item; install_items installs the
+# missing ones in this order:
+#   formula <formula> <name>
+#   cask <cask or user/tap/cask> <name> [App.app]
+#   crate <crate> <name>
+#   item_note <text>   (shown after the item above)
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
 # Terminal, prompts & shell tools. Ghostty and Starship use the Nerd Font.
 # ---------------------------------------------------------------------------
-header "Terminal, prompts & shell tools"
-install_cask ghostty "Ghostty" "Ghostty.app"
-install_cask herdr-app "Herdr" "Herdr.app"
-install_cask font-jetbrains-mono-nerd-font "JetBrains Mono Nerd Font"
-note "Ghostty uses it through config/ghostty. In other terminals, select \"JetBrainsMono Nerd Font\" in the font settings."
-install_formula starship "Starship"
-install_formula zoxide "zoxide"
-install_formula atuin "Atuin"
-install_formula ripgrep "ripgrep"
-install_formula fd "fd"
+group "Terminal, prompts & shell tools"
+cask ghostty "Ghostty" "Ghostty.app"
+cask herdr-app "Herdr" "Herdr.app"
+cask font-jetbrains-mono-nerd-font "JetBrains Mono Nerd Font"
+item_note "Ghostty uses it through config/ghostty. In other terminals, select \"JetBrainsMono Nerd Font\" in the font settings."
+formula starship "Starship"
+formula zoxide "zoxide"
+formula atuin "Atuin"
+formula ripgrep "ripgrep"
+formula fd "fd"
 
 # ---------------------------------------------------------------------------
 # Dev tools. Neovim + LazyVim (https://www.lazyvim.org) also uses ripgrep and
 # fd from above (fd is needed to search in the file explorer) and the Nerd
 # Font. The LazyVim config lives in config/nvim.
 # ---------------------------------------------------------------------------
-header "Dev tools"
-install_formula neovim "Neovim"
-install_formula tree-sitter-cli "tree-sitter CLI"
-install_formula gh "GitHub CLI"
+group "Dev tools"
+formula neovim "Neovim"
+formula tree-sitter-cli "tree-sitter CLI"
+formula gh "GitHub CLI"
 # mise manages per-project runtimes (Node, Python, ...): https://mise.jdx.dev
-install_formula mise "mise"
+formula mise "mise"
 # Global Node.js (and npm); mise overrides it in projects that pin a version.
-install_formula node "Node.js"
-# Rust's cargo builds the crates installed with install_crate.
-install_formula rust "Rust"
-install_formula shellcheck "ShellCheck"
-install_cask docker-desktop "Docker Desktop" "Docker.app"
-note "Open Docker Desktop once to accept the license: open -a Docker"
-install_formula mosquitto "Mosquitto (mosquitto_sub, mosquitto_pub)"
+formula node "Node.js"
+# Rust's cargo builds the crates (crate items).
+formula rust "Rust"
+formula shellcheck "ShellCheck"
+cask docker-desktop "Docker Desktop" "Docker.app"
+item_note "Open Docker Desktop once to accept the license: open -a Docker"
+formula mosquitto "Mosquitto (mosquitto_sub, mosquitto_pub)"
 
 # ---------------------------------------------------------------------------
 # AI
 # ---------------------------------------------------------------------------
-header "AI"
-install_cask claude-code "Claude Code"
-install_cask codex "Codex"
-install_formula skillshare "Skillshare CLI"
-install_cask runkids/tap/skillshare-app "Skillshare" "skillshare.app"
+group "AI"
+cask claude-code "Claude Code"
+cask codex "Codex"
+formula skillshare "Skillshare CLI"
+cask runkids/tap/skillshare-app "Skillshare" "skillshare.app"
 # Scrapes, crawls and maps from this Mac: https://github.com/firecrawl/firecrawl#firecrawl-local
 # Not on Homebrew; built with cargo.
-install_crate firecrawl-local "Firecrawl Local"
+crate firecrawl-local "Firecrawl Local"
 
 # ---------------------------------------------------------------------------
 # Productivity
 # ---------------------------------------------------------------------------
-header "Productivity"
-install_cask obsidian "Obsidian" "Obsidian.app"
-install_cask superwhisper "Superwhisper" "superwhisper.app"
-install_cask zen "Zen Browser" "Zen.app"
+group "Productivity"
+cask obsidian "Obsidian" "Obsidian.app"
+cask superwhisper "Superwhisper" "superwhisper.app"
+cask zen "Zen Browser" "Zen.app"
 
 # ---------------------------------------------------------------------------
 # Social networking
 # ---------------------------------------------------------------------------
-header "Social networking"
-install_cask slack "Slack" "Slack.app"
-install_cask discord "Discord" "Discord.app"
+group "Social networking"
+cask slack "Slack" "Slack.app"
+cask discord "Discord" "Discord.app"
 
 # ---------------------------------------------------------------------------
 # Secrets managers (op-sa() for the 1Password CLI lives in config/zsh/op-sa.zsh)
 # ---------------------------------------------------------------------------
-header "Secrets managers"
-install_cask 1password-cli "1Password CLI"
-install_formula openbao "OpenBao"
+group "Secrets managers"
+cask 1password-cli "1Password CLI"
+formula openbao "OpenBao"
+
+install_items
 
 # ---------------------------------------------------------------------------
 # Shell config: ~/.zprofile and ~/.zshrc only load the files in config/zsh,
