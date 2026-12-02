@@ -14,6 +14,7 @@ VIOLET="#BB9AF7" # config
 GRAY=245         # subtitles, hints, details
 DIM=240          # things already done
 YELLOW=3         # warnings (the terminal's own yellow)
+TEXT="#FFFDF5"   # the highlighted answer in a Yes/No menu
 
 # gum drops colors when its output is captured in $(...) or redirected.
 export CLICOLOR_FORCE=1
@@ -108,17 +109,35 @@ detail() {
   printf '     %s\n' "$(paint "$GRAY" "$1: $2")"
 }
 
-# confirm <question>: asks yes/no on the terminal (also when piped from curl).
-# Says no when there is no terminal to ask on.
+# spin <title> <command...>: runs a read-only check under a fuchsia spinner.
+# Never use it for anything that can ask for a password or a confirmation
+# (brew install, sudo, installers): the spinner hides their prompts.
+spin() {
+  local title="$1"
+  shift
+  if $USE_GUM; then
+    gum spin --spinner minidot --spinner.foreground "$ACCENT" --title " $title" -- "$@"
+  else
+    "$@"
+  fi
+}
+
+# confirm <question>: a Yes/No menu that starts on "No, cancel" and reads from
+# the terminal (also when piped from curl). Says no when there is no terminal.
 confirm() {
+  local answer
   if ! { : < /dev/tty; } 2> /dev/null; then
     return 1
   fi
   if $USE_GUM; then
-    gum confirm --default=false "   $1" < /dev/tty
+    answer="$(gum choose --padding "0 3" --header "$1" --header.foreground "$GRAY" \
+      --cursor "❯ " --cursor.foreground "$ACCENT" \
+      --selected-prefix "◉ " --unselected-prefix "○ " --cursor-prefix "○ " \
+      --selected.foreground "$TEXT" --item.foreground "$GRAY" \
+      --selected 'No\, cancel' "Yes, apply" "No, cancel" < /dev/tty)" # --selected splits on commas
+    [ "$answer" = "Yes, apply" ]
   else
-    local answer
-    read -r -p "   ? $1 [y/N] " answer < /dev/tty
+    read -r -p "   $1 [y/N] " answer < /dev/tty
     [[ "$answer" =~ ^[Yy] ]]
   fi
 }
