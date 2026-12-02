@@ -364,6 +364,7 @@ plan_row() {
   kind="$(printf '%-14s' "$(installer "${I_KIND[$1]}")")"
   case "${I_ACTION[$1]}" in
     install) printf '     %s %s %s %s\n' "$(paint "$GREEN" +)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GREEN" install)" ;;
+    skip) printf '     %s %s %s %s\n' "$(paint "$GRAY" −)" "$name" "$(paint "$GRAY" "$kind")" "$(paint "$GRAY" "skipped by you")" ;;
     none) printf '%s\n' "$(paint "$DIM" "     · $name $kind installed")" ;;
   esac
 }
@@ -426,17 +427,18 @@ choose_items() {
 # show_plan: the report of every item, grouped by category, with counts.
 # Sets PLAN_CHANGES to the number of changes.
 show_plan() {
-  local i all_changes=0 all_done=0
+  local i all_changes=0 all_done=0 all_skipped=0 installs=0 totals=""
   PLAN_WIDTH=18 # at least the approved column, wider for long names
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
     if [ ${#I_NAME[i]} -gt "$PLAN_WIDTH" ]; then PLAN_WIDTH=${#I_NAME[i]}; fi
     case "${I_ACTION[i]}" in
       none) all_done=$((all_done + 1)) ;;
-      skip) ;;
+      skip) all_skipped=$((all_skipped + 1)) ;;
       *) all_changes=$((all_changes + 1)) ;;
     esac
+    if [ "${I_ACTION[i]}" = install ]; then installs=$((installs + 1)); fi
   done
-  header "Plan" "$(join_counts "$(count "$all_changes" change)" "$all_done already done")"
+  header "Plan" "$(join_counts "$(count "$all_changes" change)" "$all_skipped skipped" "$all_done already done")"
   for ((i = 0; i < ${#I_ID[@]}; i++)); do
     if [ "$i" -gt 0 ] && [ "${I_GROUP[i - 1]}" = "${I_GROUP[i]}" ]; then
       plan_row "$i"
@@ -444,13 +446,15 @@ show_plan() {
     fi
     count_group "$i"
     if [ "$i" -gt 0 ]; then echo; fi
-    category "${I_GROUP[i]}" "$(join_counts "$(count "$G_CHANGES" change)" "$G_KEPT done")"
+    category "${I_GROUP[i]}" "$(join_counts "$(count "$G_CHANGES" change)" "$G_SKIPPED skipped" "$G_KEPT done")"
     plan_row "$i"
   done
   PLAN_CHANGES=$all_changes
   echo
   if [ "$all_changes" -gt 0 ]; then
-    printf '   %s\n\n' "$(paint "$GREEN" "+ $all_changes install")"
+    if [ "$installs" -gt 0 ]; then totals+="$(paint "$GREEN" "+ $installs install")   "; fi
+    if [ "$all_skipped" -gt 0 ]; then totals+="$(paint "$GRAY" "− $all_skipped skipped")   "; fi
+    printf '   %s\n\n' "${totals%   }"
   else
     printf '   %s\n\n' "$(paint "$GRAY" "Nothing to change.")"
   fi
