@@ -1,8 +1,22 @@
 #!/usr/bin/env bash
 #
 # Sets up a new Mac. Safe to run more than once.
+#
+#   install.sh            install what is missing
+#   install.sh --update   also offer updates for what is outdated
 
 set -euo pipefail
+
+UPDATE=false
+for arg in "$@"; do
+  case "$arg" in
+    --update) UPDATE=true ;;
+    *)
+      echo "Unknown option: $arg (the only option is --update)" >&2
+      exit 1
+      ;;
+  esac
+done
 
 ZPROFILE="$HOME/.zprofile"
 ZSHRC="$HOME/.zshrc"
@@ -33,157 +47,294 @@ fi
 # for the rest of this run.
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
-# ---------------------------------------------------------------------------
-# Requirements: Homebrew, git, gum, and this repo (for the files in config/).
-# ---------------------------------------------------------------------------
-section "Requirements"
-if ! command -v brew > /dev/null && [ ! -x "$BREW_BIN" ]; then
-  step "Installing Homebrew..."
-  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-  ok "Homebrew installed"
-else
-  skip "Homebrew is already installed"
-fi
-eval "$("$BREW_BIN" shellenv bash)"
-install_formula git "Git"
-
-# gum styles the rest of this script's messages: https://github.com/charmbracelet/gum
-install_formula gum "gum"
+# When gum is already installed, the banner and messages use it from the start.
 enable_gum
+if $UPDATE; then banner "install + update"; else banner "install only"; fi
 
-# Update Homebrew and its package lists, then upgrade anything outdated.
-step "Updating Homebrew..."
-brew update
-ok "Homebrew is up to date"
-if [ -n "$(brew outdated --quiet)" ]; then
-  step "Upgrading outdated packages..."
-  brew outdated
-  brew upgrade
-  ok "Packages upgraded"
-else
-  skip "No outdated packages"
-fi
-
-# This repo. Uses the git installed above.
+# ---------------------------------------------------------------------------
+# Prerequisites: Homebrew, git, gum, and this repo (for the files in config/).
+# Without gum they are listed first and installed after one yes/no question.
+# When gum (and so Homebrew) is already here, they go through the menus and
+# the plan like every other item (the "Prerequisites" group below).
+# ---------------------------------------------------------------------------
 if [ -n "$SCRIPT_DIR" ] && [ -d "$SCRIPT_DIR/config" ]; then
   REPO_DIR="$SCRIPT_DIR"
-  skip "Running from a local clone"
-elif [ -d "$REPO_CLONE/.git" ]; then
-  REPO_DIR="$REPO_CLONE"
-  step "Updating $REPO_DIR..."
-  if git -C "$REPO_DIR" pull --ff-only --quiet; then
-    ok "$REPO_DIR is up to date"
-  else
-    note "Could not update $REPO_DIR; using it as it is"
-  fi
 else
   REPO_DIR="$REPO_CLONE"
-  step "Cloning mac-setup into $REPO_DIR..."
-  git clone --quiet "$REPO_URL" "$REPO_DIR"
-  ok "Cloned into $REPO_DIR"
+fi
+REPO_SHOWN="${REPO_DIR/#$HOME/~}"
+if [ -x "$BREW_BIN" ]; then eval "$("$BREW_BIN" shellenv bash)"; fi
+
+NEED_BREW=false NEED_FORMULAS=() NEED_CLONE=false
+command -v brew > /dev/null || NEED_BREW=true
+if $USE_GUM && ! $NEED_BREW; then
+  PREREQS_AS_ITEMS=true
+else
+  PREREQS_AS_ITEMS=false
+fi
+
+if ! $PREREQS_AS_ITEMS; then
+  # git and gum come from Homebrew (macOS's own git is only a stub until the
+  # developer tools are installed).
+  for formula in git gum; do
+    if $NEED_BREW || ! brew list --formula "$formula" &> /dev/null; then NEED_FORMULAS+=("$formula"); fi
+  done
+  [ -d "$REPO_DIR/.git" ] || [ "$REPO_DIR" = "$SCRIPT_DIR" ] || NEED_CLONE=true
+
+  todo=${#NEED_FORMULAS[@]}
+  if $NEED_BREW; then todo=$((todo + 1)); fi
+  if $NEED_CLONE; then todo=$((todo + 1)); fi
+  header "Prerequisites" "$(join_counts "$((4 - todo)) ready" "$todo to do")"
+  if $NEED_BREW; then prereq_row false Homebrew missing; else prereq_row true Homebrew; fi
+  for formula in git gum; do
+    case " ${NEED_FORMULAS[*]:-} " in
+      *" $formula "*) prereq_row false "$formula" missing ;;
+      *) prereq_row true "$formula" ;;
+    esac
+  done
+  if $NEED_CLONE; then prereq_row false "$REPO_SHOWN" "not cloned"; else prereq_row true "$REPO_SHOWN"; fi
+
+  if [ "$todo" -gt 0 ]; then
+    plan=()
+    if $NEED_BREW; then plan+=("installs Homebrew"); fi
+    if [ ${#NEED_FORMULAS[@]} -gt 0 ]; then plan+=("installs $(join_and "${NEED_FORMULAS[@]}") with brew"); fi
+    if $NEED_CLONE; then plan+=("clones $REPO_SHOWN"); fi
+    sentence="$(join_then "${plan[@]}")"
+    printf '\n   %s.\n\n' "$(tr '[:lower:]' '[:upper:]' <<< "${sentence:0:1}")${sentence:1}"
+    # With --update the answer defaults to yes.
+    default=no
+    if $UPDATE; then default=yes; fi
+    if ! confirm "Continue?" "$default"; then
+      printf '\n   %s\n\n' "$(paint "$GRAY" "Nothing was changed.")"
+      exit 0
+    fi
+    echo
+  fi
+
+  # Installers run attached to the terminal: the Homebrew installer asks for
+  # the password.
+  if $NEED_BREW; then
+    run_step "$GREEN" Homebrew installer install
+    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    eval "$("$BREW_BIN" shellenv bash)"
+    ok "Homebrew installed"
+  fi
+  for formula in "${NEED_FORMULAS[@]+"${NEED_FORMULAS[@]}"}"; do
+    run_step "$GREEN" "$formula" "brew formula" install
+    brew install "$formula"
+    ok "$formula installed"
+  done
+  if $NEED_CLONE; then
+    run_step "$GREEN" "$REPO_SHOWN" git clone
+    git clone --quiet "$REPO_URL" "$REPO_DIR"
+    ok "Cloned into $REPO_SHOWN"
+  fi
+  # gum draws the menus and questions from here on: https://github.com/charmbracelet/gum
+  enable_gum
 fi
 CONFIG_DIR="$REPO_DIR/config"
-detail "clone destination" "$REPO_DIR"
-repo_details "$REPO_DIR"
+
+# ---------------------------------------------------------------------------
+# App config: only the config files are symlinks into config/. Whatever the
+# apps write next to them (lock files, state) stays out of the repo. Each
+# function belongs to an item (item_config) and is called with "linked" to
+# check the links, or "link" to make them.
+# ---------------------------------------------------------------------------
+conf_starship() {
+  "$1" "$CONFIG_DIR/starship/starship.toml" "$HOME/.config/starship.toml"
+}
+conf_atuin() {
+  "$1" "$CONFIG_DIR/atuin/config.toml" "$HOME/.atuin/config.toml"
+}
+conf_ghostty() {
+  "$1" "$CONFIG_DIR/ghostty/config.ghostty" "$HOME/.config/ghostty/config.ghostty"
+}
+conf_nvim() {
+  local file
+  for file in init.lua lua .neoconf.json stylua.toml; do
+    "$1" "$CONFIG_DIR/nvim/$file" "$HOME/.config/nvim/$file" || return 1
+  done
+  if [ "$1" = link ]; then
+    note "Run nvim once to install the plugins, then :LazyHealth to check the setup."
+  fi
+}
+# Herdr's agents read AGENTS.local.md; this points them at the rules that keep
+# config/herdr-app/personal-mods.json (the installed community mods) in sync.
+conf_herdr() {
+  local notes="$HOME/.config/herdr-app/AGENTS.local.md"
+  if [ "$1" = linked ]; then
+    has_read_config "$notes" "$CONFIG_DIR" herdr-app/sync.md
+    return
+  fi
+  read_config "$notes" "$CONFIG_DIR" herdr-app/sync.md
+  note "To get the Herdr mods back, ask an agent in Herdr to restore them."
+}
+
+# ---------------------------------------------------------------------------
+# Shell config: ~/.zprofile and ~/.zshrc only load the files in config/zsh,
+# so other installers can still add their own lines to them. Like the app
+# config functions, these are called with "linked" (check) or "link" (apply).
+# ---------------------------------------------------------------------------
+rc_zprofile() {
+  if [ "$1" = linked ]; then
+    has_source_config "$ZPROFILE" "$CONFIG_DIR" zsh/zprofile.zsh
+  else
+    source_config "$ZPROFILE" "$CONFIG_DIR" zsh/zprofile.zsh
+  fi
+}
+rc_zshrc() {
+  if [ "$1" = linked ]; then
+    has_source_config "$ZSHRC" "$CONFIG_DIR" zsh/zshrc.zsh
+  else
+    source_config "$ZSHRC" "$CONFIG_DIR" zsh/zshrc.zsh
+  fi
+}
+# Older versions of this script wrote these straight into the files.
+rc_old_lines() {
+  local line=remove_line block=remove_block
+  if [ "$1" = linked ]; then line=line_absent block=block_absent; fi
+  "$line" "$ZPROFILE" 'export PATH="$HOME/.local/bin:$PATH"' &&
+    "$line" "$ZPROFILE" "eval \"\$($BREW_BIN shellenv zsh)\"" &&
+    "$line" "$ZSHRC" 'eval "$(starship init zsh)"' &&
+    "$block" "$ZSHRC" "# >>> op service account >>>" "# <<< op service account <<<"
+}
+
+# ---------------------------------------------------------------------------
+# Tools, by category. Each line declares an item; install_items installs the
+# missing ones in this order:
+#   formula <formula> <name>
+#   cask <cask or user/tap/cask> <name> [App.app]
+#   crate <crate> <name>
+#   item_note <text>      (shown after the item above)
+#   item_config <function> (its config, linked right after the item above)
+#   file <function> <name> <what it does>   (a shell config change)
+# ---------------------------------------------------------------------------
+
+# Only offered when gum was already installed (see Prerequisites above);
+# otherwise they are done by now and show as already installed.
+group "Prerequisites"
+formula git "git"
+formula gum "gum"
+clone "$REPO_DIR" "$REPO_SHOWN"
 
 # ---------------------------------------------------------------------------
 # Terminal, prompts & shell tools. Ghostty and Starship use the Nerd Font.
 # ---------------------------------------------------------------------------
-section "Terminal, prompts & shell tools"
-install_cask ghostty "Ghostty" "Ghostty.app"
-install_cask herdr-app "Herdr" "Herdr.app"
-install_cask font-jetbrains-mono-nerd-font "JetBrains Mono Nerd Font"
-note "Ghostty uses it through config/ghostty. In other terminals, select \"JetBrainsMono Nerd Font\" in the font settings."
-install_formula starship "Starship"
-install_formula zoxide "zoxide"
-install_formula atuin "Atuin"
-install_formula ripgrep "ripgrep"
-install_formula fd "fd"
+group "Terminal, prompts & shell tools"
+cask ghostty "Ghostty" "Ghostty.app"
+item_config conf_ghostty
+cask herdr-app "Herdr" "Herdr.app"
+item_config conf_herdr
+cask font-jetbrains-mono-nerd-font "JetBrains Mono Nerd Font"
+item_note "Ghostty uses it through config/ghostty. In other terminals, select \"JetBrainsMono Nerd Font\" in the font settings."
+formula starship "Starship"
+item_config conf_starship
+formula zoxide "zoxide"
+formula atuin "Atuin"
+item_config conf_atuin
+formula ripgrep "ripgrep"
+formula fd "fd"
 
 # ---------------------------------------------------------------------------
 # Dev tools. Neovim + LazyVim (https://www.lazyvim.org) also uses ripgrep and
 # fd from above (fd is needed to search in the file explorer) and the Nerd
 # Font. The LazyVim config lives in config/nvim.
 # ---------------------------------------------------------------------------
-section "Dev tools"
-install_formula neovim "Neovim"
-install_formula tree-sitter-cli "tree-sitter CLI"
-install_formula gh "GitHub CLI"
+group "Dev tools"
+formula neovim "Neovim"
+item_config conf_nvim
+formula tree-sitter-cli "tree-sitter CLI"
+formula gh "GitHub CLI"
 # mise manages per-project runtimes (Node, Python, ...): https://mise.jdx.dev
-install_formula mise "mise"
+formula mise "mise"
 # Global Node.js (and npm); mise overrides it in projects that pin a version.
-install_formula node "Node.js"
-# Rust's cargo builds the crates installed with install_crate.
-install_formula rust "Rust"
-install_formula shellcheck "ShellCheck"
-install_cask docker-desktop "Docker Desktop" "Docker.app"
-note "Open Docker Desktop once to accept the license: open -a Docker"
-install_formula mosquitto "Mosquitto (mosquitto_sub, mosquitto_pub)"
+formula node "Node.js"
+# Rust's cargo builds the crates (crate items).
+formula rust "Rust"
+formula shellcheck "ShellCheck"
+formula go "go"
+# uv manages Python projects and versions; pipx installs Python CLIs into
+# ~/.local/bin (already on the PATH, see above).
+formula uv "uv"
+formula pipx "pipx"
+# Trunk's launcher (trunk check, trunk fmt); a CLI, no app.
+cask trunk-io "trunk-io"
+cask docker-desktop "Docker Desktop" "Docker.app"
+item_note "Open Docker Desktop once to accept the license: open -a Docker"
+formula mosquitto "Mosquitto (mosquitto_sub, mosquitto_pub)"
 
 # ---------------------------------------------------------------------------
 # AI
 # ---------------------------------------------------------------------------
-section "AI"
-install_cask claude-code "Claude Code"
-install_cask codex "Codex"
-install_formula skillshare "Skillshare CLI"
-install_cask runkids/tap/skillshare-app "Skillshare" "skillshare.app"
+group "AI"
+cask claude-code "Claude Code"
+cask codex "Codex"
+formula skillshare "Skillshare CLI"
+cask runkids/tap/skillshare-app "Skillshare" "skillshare.app"
 # Scrapes, crawls and maps from this Mac: https://github.com/firecrawl/firecrawl#firecrawl-local
 # Not on Homebrew; built with cargo.
-install_crate firecrawl-local "Firecrawl Local"
+crate firecrawl-local "Firecrawl Local"
 
 # ---------------------------------------------------------------------------
 # Productivity
 # ---------------------------------------------------------------------------
-section "Productivity"
-install_cask obsidian "Obsidian" "Obsidian.app"
-install_cask superwhisper "Superwhisper" "superwhisper.app"
-install_cask zen "Zen Browser" "Zen.app"
+group "Productivity"
+cask obsidian "Obsidian" "Obsidian.app"
+cask superwhisper "Superwhisper" "superwhisper.app"
+cask zen "Zen Browser" "Zen.app"
 
 # ---------------------------------------------------------------------------
 # Social networking
 # ---------------------------------------------------------------------------
-section "Social networking"
-install_cask slack "Slack" "Slack.app"
-install_cask discord "Discord" "Discord.app"
+group "Social networking"
+cask slack "Slack" "Slack.app"
+cask discord "Discord" "Discord.app"
 
 # ---------------------------------------------------------------------------
 # Secrets managers (op-sa() for the 1Password CLI lives in config/zsh/op-sa.zsh)
 # ---------------------------------------------------------------------------
-section "Secrets managers"
-install_cask 1password-cli "1Password CLI"
-install_formula openbao "OpenBao"
+group "Secrets managers"
+cask 1password-cli "1Password CLI"
+formula openbao "OpenBao"
 
 # ---------------------------------------------------------------------------
-# Shell config: ~/.zprofile and ~/.zshrc only load the files in config/zsh,
-# so other installers can still add their own lines to them.
+# Shell config, offered after every category in its own menu. Only the
+# entries that would change something are listed.
 # ---------------------------------------------------------------------------
-section "Shell config"
-source_config "$ZPROFILE" "$CONFIG_DIR" zsh/zprofile.zsh
-source_config "$ZSHRC" "$CONFIG_DIR" zsh/zshrc.zsh
-
-# Older versions of this script wrote these straight into the files.
-remove_line "$ZPROFILE" 'export PATH="$HOME/.local/bin:$PATH"'
-remove_line "$ZPROFILE" "eval \"\$($BREW_BIN shellenv zsh)\""
-remove_line "$ZSHRC" 'eval "$(starship init zsh)"'
-remove_block "$ZSHRC" "# >>> op service account >>>" "# <<< op service account <<<"
+group "Shell config"
+# shellcheck disable=SC2088 # the name is only shown, never expanded
+file rc_zprofile "~/.zprofile" "add source line"
+# shellcheck disable=SC2088
+file rc_zshrc "~/.zshrc" "add source line"
+file rc_old_lines "Old shell lines" "remove what older versions wrote"
 
 # ---------------------------------------------------------------------------
-# App config: only the config files are symlinks into config/. Whatever the
-# apps write next to them (lock files, state) stays out of the repo.
+# Check what is already installed (and, with --update, what is outdated), then
+# install or update what is selected. Nothing is upgraded unless selected.
 # ---------------------------------------------------------------------------
-section "App config"
-link "$CONFIG_DIR/starship/starship.toml" "$HOME/.config/starship.toml"
-link "$CONFIG_DIR/atuin/config.toml" "$HOME/.atuin/config.toml"
-link "$CONFIG_DIR/ghostty/config.ghostty" "$HOME/.config/ghostty/config.ghostty"
-for file in init.lua lua .neoconf.json stylua.toml; do
-  link "$CONFIG_DIR/nvim/$file" "$HOME/.config/nvim/$file"
-done
-note "Run nvim once to install the plugins, then :LazyHealth to check the setup."
-
-# Herdr's agents read AGENTS.local.md; this points them at the rules that keep
-# config/herdr-app/personal-mods.json (the installed community mods) in sync.
-read_config "$HOME/.config/herdr-app/AGENTS.local.md" "$CONFIG_DIR" herdr-app/sync.md
-note "To get the Herdr mods back, ask an agent in Herdr to restore them."
+header "Checking" "packages and config links"
+# The config files come from this repo: a local clone is used as it is, an
+# existing ~/.mac-setup is fast-forwarded (a missing one is cloned with the
+# Prerequisites items).
+if [ "$REPO_DIR" != "$REPO_CLONE" ]; then
+  ok "Using the local clone $REPO_SHOWN"
+  repo_details "$REPO_DIR"
+elif [ -d "$REPO_DIR/.git" ]; then
+  if git -C "$REPO_DIR" pull --ff-only --quiet; then
+    ok "$REPO_SHOWN is up to date"
+  else
+    note "Could not update $REPO_SHOWN; using it as it is"
+  fi
+  repo_details "$REPO_DIR"
+fi
+check_items
+plan_items
+choose_items
+show_plan
+if [ "$PLAN_CHANGES" -gt 0 ] && ! confirm "Apply this plan?"; then
+  printf '   %s\n\n' "$(paint "$GRAY" "Nothing was changed.")"
+  exit 0
+fi
+install_items
 
 finish
